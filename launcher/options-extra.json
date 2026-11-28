@@ -1,0 +1,628 @@
+{
+ "version": 1,
+ "note": "Opcoes da rodada 4. Campo extra hardware: any|nvidia|amd|intel|lowvram|highcpu|multi-gpu|amd-x3d. Mesclar em options.json (mesmo esquema). As opcoes OTIM_SPANS, OTIM_SYNC, OTIM_RETIRED, VICTORY_SYNC_FINE, VICTORY_FRONT_PLAN, VICTORY_TEXTURE_LOOK_MS e VICTORY_AMBIENT_SETTLE ja estao em options.json.",
+ "options": [
+  {
+   "id": "port_descriptors",
+   "tab": "performance",
+   "label": "Mark descriptors (PORT_2)",
+   "help": "Patches 6 writes in the game's executable to mark which descriptor slots changed, instead of re-reading about 290 pages every frame. Expected to be the biggest CPU saving of the extra options (about 15 ms of the heap-sync thread), but not measured. Risk: HIGH, a wrong patch can corrupt descriptors (broken image, GPU device removed). Turn on alone; off if the image breaks.",
+   "kind": "toggle",
+   "name": "VICTORY_PORT_DESCRIPTORS",
+   "default": "0",
+   "presets": {
+    "performance": "1",
+    "balanced": "0",
+    "quality": "0"
+   },
+   "effect": "cpu",
+   "risk": "experimental",
+   "level": "advanced",
+   "requires": "",
+   "shader_cache": false,
+   "hardware": "any",
+   "values": [
+    {
+     "value": "0",
+     "label": "Off (default)"
+    },
+    {
+     "value": "1",
+     "label": "On (experimental)"
+    }
+   ]
+  },
+  {
+   "id": "port_descriptors_check",
+   "tab": "performance",
+   "label": "PORT_2: check pages",
+   "help": "How many whole pages are re-read each cycle as a safety net for 'Mark descriptors' (emulator default 16). More = safer but more CPU. Empty = emulator default. Only matters when 'Mark descriptors' is on.",
+   "kind": "number",
+   "name": "VICTORY_PORT_DESCRIPTORS_CHECK",
+   "default": "",
+   "presets": {
+    "performance": "16",
+    "balanced": "16",
+    "quality": "32"
+   },
+   "effect": "stability",
+   "risk": "experimental",
+   "level": "advanced",
+   "requires": "port_descriptors",
+   "shader_cache": false,
+   "hardware": "any",
+   "min": 0,
+   "max": 256,
+   "step": 4
+  },
+  {
+   "id": "port_descriptors_every",
+   "tab": "performance",
+   "label": "PORT_2: check interval (frames)",
+   "help": "Run the safety check of 'Mark descriptors' every N frames (default 8). Lower = safer and more CPU. Empty = emulator default. Only matters when 'Mark descriptors' is on.",
+   "kind": "number",
+   "name": "VICTORY_PORT_DESCRIPTORS_EVERY",
+   "default": "",
+   "presets": {
+    "performance": "8",
+    "balanced": "8",
+    "quality": "4"
+   },
+   "effect": "stability",
+   "risk": "experimental",
+   "level": "advanced",
+   "requires": "port_descriptors",
+   "shader_cache": false,
+   "hardware": "any",
+   "min": 1,
+   "max": 64,
+   "step": 1
+  },
+  {
+   "id": "port_journal_heaps",
+   "tab": "performance",
+   "label": "Heap records at submit (PORT_7 part 1)",
+   "help": "Requests the heap-record round when the game submits, while the submit waits in the queue, which shortens the wait of the submitting thread. Possible CPU/FPS gain; not measured. Medium risk (descriptor order and visibility). Works best together with 'Mark descriptors'.",
+   "kind": "toggle",
+   "name": "VICTORY_PORT_JOURNAL_HEAPS",
+   "default": "0",
+   "presets": {
+    "performance": "1",
+    "balanced": "0",
+    "quality": "0"
+   },
+   "effect": "cpu",
+   "risk": "experimental",
+   "level": "advanced",
+   "requires": "",
+   "shader_cache": false,
+   "hardware": "any",
+   "values": [
+    {
+     "value": "0",
+     "label": "Off (default)"
+    },
+    {
+     "value": "1",
+     "label": "On (experimental)"
+    }
+   ]
+  },
+  {
+   "id": "queued_bitmap",
+   "tab": "performance",
+   "label": "Texture queue bitmap",
+   "help": "One bit per slot avoids taking the texture queue lock for almost every descriptor. Less total thread waiting; not measured. Low risk but untested. Turn on alone and off if textures look wrong.",
+   "kind": "toggle",
+   "name": "VICTORY_QUEUED_BITMAP",
+   "default": "0",
+   "presets": {
+    "performance": "1",
+    "balanced": "1",
+    "quality": "0"
+   },
+   "effect": "cpu",
+   "risk": "needs-test",
+   "level": "advanced",
+   "requires": "",
+   "shader_cache": false,
+   "hardware": "any",
+   "values": [
+    {
+     "value": "0",
+     "label": "Off (default)"
+    },
+    {
+     "value": "1",
+     "label": "On"
+    }
+   ]
+  },
+  {
+   "id": "short_remap_lock",
+   "tab": "performance",
+   "label": "Short remap lock",
+   "help": "Copies the texture and releases the remap lock before hashing and detiling, so the game can remap memory sooner. Possible less stalling; costs one extra memory copy. Low-medium risk, not measured.",
+   "kind": "toggle",
+   "name": "VICTORY_SHORT_REMAP_LOCK",
+   "default": "0",
+   "presets": {
+    "performance": "1",
+    "balanced": "0",
+    "quality": "0"
+   },
+   "effect": "cpu",
+   "risk": "needs-test",
+   "level": "advanced",
+   "requires": "",
+   "shader_cache": false,
+   "hardware": "any",
+   "values": [
+    {
+     "value": "0",
+     "label": "Off (default)"
+    },
+    {
+     "value": "1",
+     "label": "On"
+    }
+   ]
+  },
+  {
+   "id": "pipeline_wait_once_ms",
+   "tab": "performance",
+   "label": "Extra pipeline wait for bake (ms)",
+   "help": "A separate waiting budget per frame only for the decoration 'bake' pipelines (they run once). It lets you lower the general Shader wait without losing the bake. Not measured. Empty = no separate budget.",
+   "kind": "number",
+   "name": "VICTORY_PIPELINE_WAIT_ONCE_MS",
+   "default": "",
+   "presets": {
+    "performance": "500",
+    "balanced": "",
+    "quality": ""
+   },
+   "effect": "stability",
+   "risk": "needs-test",
+   "level": "advanced",
+   "requires": "",
+   "shader_cache": false,
+   "hardware": "any",
+   "min": 0,
+   "max": 5000,
+   "step": 100
+  },
+  {
+   "id": "pipeline_catch",
+   "tab": "fixes",
+   "label": "Catch panic when making a pipeline",
+   "help": "If a shader translator panics, the pipeline simply has no host version (its draws are dropped) instead of hanging everything that waits for it. Stability only, low risk, no FPS change. Turn on if you see freezes while shaders compile.",
+   "kind": "toggle",
+   "name": "VICTORY_PIPELINE_CATCH",
+   "default": "0",
+   "presets": {
+    "performance": "1",
+    "balanced": "1",
+    "quality": "1"
+   },
+   "effect": "stability",
+   "risk": "safe",
+   "level": "advanced",
+   "requires": "",
+   "shader_cache": false,
+   "hardware": "any",
+   "values": [
+    {
+     "value": "0",
+     "label": "Off (default)"
+    },
+    {
+     "value": "1",
+     "label": "On (safer on shader panic)"
+    }
+   ]
+  },
+  {
+   "id": "wide_threads",
+   "tab": "performance",
+   "label": "Helper threads (wide)",
+   "help": "How many helper threads the emulator uses (1-16). Empty = automatic (cores divided by 4, at least 2). Weak CPU: 1-2; CPU with 12+ cores: more. Not measured on this 6-core PC. Wrong values can slow the game down.",
+   "kind": "number",
+   "name": "VICTORY_WIDE_THREADS",
+   "default": "",
+   "presets": {
+    "performance": "",
+    "balanced": "",
+    "quality": ""
+   },
+   "effect": "cpu",
+   "risk": "needs-test",
+   "level": "advanced",
+   "requires": "",
+   "shader_cache": false,
+   "hardware": "highcpu",
+   "min": 1,
+   "max": 16,
+   "step": 1
+  },
+  {
+   "id": "alias_hold",
+   "tab": "fixes",
+   "label": "Hold alias texture",
+   "help": "Holds an alias texture while the copy still uses it, so it cannot be freed too early. Prevents a wrong texture or a rare crash. Stability fix with low risk; costs nothing known.",
+   "kind": "toggle",
+   "name": "VICTORY_ALIAS_HOLD",
+   "default": "0",
+   "presets": {
+    "performance": "1",
+    "balanced": "1",
+    "quality": "1"
+   },
+   "effect": "stability",
+   "risk": "safe",
+   "level": "advanced",
+   "requires": "",
+   "shader_cache": false,
+   "hardware": "any",
+   "values": [
+    {
+     "value": "0",
+     "label": "Off (default)"
+    },
+    {
+     "value": "1",
+     "label": "On (safer)"
+    }
+   ]
+  },
+  {
+   "id": "card_touched_list",
+   "tab": "performance",
+   "label": "Touched-copies list on the card",
+   "help": "Makes the dirty check only look at card copies that were written. Only helps with MANY copies on the card (a low 'Card buffers minimum'); with few copies the gain is about zero. Not measured here.",
+   "kind": "toggle",
+   "name": "VICTORY_CARD_TOUCHED_LIST",
+   "default": "0",
+   "presets": {
+    "performance": "0",
+    "balanced": "0",
+    "quality": "0"
+   },
+   "effect": "cpu",
+   "risk": "needs-test",
+   "level": "advanced",
+   "requires": "",
+   "shader_cache": false,
+   "hardware": "highcpu",
+   "values": [
+    {
+     "value": "0",
+     "label": "Off (default)"
+    },
+    {
+     "value": "1",
+     "label": "On"
+    }
+   ]
+  },
+  {
+   "id": "levels_on_demand",
+   "tab": "performance",
+   "label": "Texture levels on demand",
+   "help": "Allocates on the card only the texture levels the game actually has, saving 2-3 GB of VRAM (useful on 8 GB cards). Before this it left objects black, so use it together with 'Sparse texture fix'. Experimental, not measured here.",
+   "kind": "toggle",
+   "name": "VICTORY_LEVELS_ON_DEMAND",
+   "default": "0",
+   "presets": {
+    "performance": "0",
+    "balanced": "0",
+    "quality": "0"
+   },
+   "effect": "memory",
+   "risk": "experimental",
+   "level": "advanced",
+   "requires": "",
+   "shader_cache": false,
+   "hardware": "lowvram",
+   "values": [
+    {
+     "value": "0",
+     "label": "Off (default)"
+    },
+    {
+     "value": "1",
+     "label": "On"
+    }
+   ]
+  },
+  {
+   "id": "texture_ready",
+   "tab": "fixes",
+   "label": "Sparse texture fix",
+   "help": "With 'Texture levels on demand', the upload waits for the texture's own refresh and the first load fills the mapped pages; this prevents black textures. Medium risk (touches upload barriers). Use only with levels on demand.",
+   "kind": "toggle",
+   "name": "VICTORY_TEXTURE_READY",
+   "default": "0",
+   "presets": {
+    "performance": "0",
+    "balanced": "0",
+    "quality": "0"
+   },
+   "effect": "quality",
+   "risk": "experimental",
+   "level": "advanced",
+   "requires": "levels_on_demand",
+   "shader_cache": false,
+   "hardware": "lowvram",
+   "values": [
+    {
+     "value": "0",
+     "label": "Off (default)"
+    },
+    {
+     "value": "1",
+     "label": "On"
+    }
+   ]
+  },
+  {
+   "id": "placed_readers",
+   "tab": "performance",
+   "label": "Readers after the placed copy",
+   "help": "Only counts as blocking those that read AFTER the placed copy, so memory reads of the game title wait less. Possible CPU saving; not measured. Medium risk: silent corruption if wrong. Turn on alone.",
+   "kind": "toggle",
+   "name": "VICTORY_PLACED_READERS",
+   "default": "0",
+   "presets": {
+    "performance": "1",
+    "balanced": "0",
+    "quality": "0"
+   },
+   "effect": "cpu",
+   "risk": "experimental",
+   "level": "advanced",
+   "requires": "",
+   "shader_cache": false,
+   "hardware": "any",
+   "values": [
+    {
+     "value": "0",
+     "label": "Off (default)"
+    },
+    {
+     "value": "1",
+     "label": "On"
+    }
+   ]
+  },
+  {
+   "id": "fill_title",
+   "tab": "performance",
+   "label": "Small title fills",
+   "help": "1 = small fills do not wait for a recent write; 2 = only the 'no recent shader write' rule (lighter). Possible CPU saving; not measured. Risk: a fill may read an old constant, giving wrong values on screen. Turn on alone.",
+   "kind": "choice",
+   "name": "VICTORY_FILL_TITLE",
+   "default": "0",
+   "presets": {
+    "performance": "2",
+    "balanced": "0",
+    "quality": "0"
+   },
+   "effect": "cpu",
+   "risk": "experimental",
+   "level": "advanced",
+   "requires": "",
+   "shader_cache": false,
+   "hardware": "any",
+   "values": [
+    {
+     "value": "0",
+     "label": "Off (default)"
+    },
+    {
+     "value": "1",
+     "label": "Mode 1"
+    },
+    {
+     "value": "2",
+     "label": "Mode 2 (lighter, more risk)"
+    }
+   ]
+  },
+  {
+   "id": "shader_key",
+   "tab": "advanced",
+   "label": "Shader cache key",
+   "help": "Manual version: the shader cache is only invalidated when the translator version is raised by hand, not on every code edit. For developers: changing the key makes the first start translate all shaders again (long). Normal users keep the default.",
+   "kind": "choice",
+   "name": "VICTORY_SHADER_KEY",
+   "default": "",
+   "presets": {
+    "performance": "",
+    "balanced": "",
+    "quality": ""
+   },
+   "effect": "stability",
+   "risk": "needs-test",
+   "level": "advanced",
+   "requires": "",
+   "shader_cache": true,
+   "hardware": "any",
+   "values": [
+    {
+     "value": "",
+     "label": "Translator source (default)"
+    },
+    {
+     "value": "version",
+     "label": "Manual version (developers)"
+    }
+   ]
+  },
+  {
+   "id": "frame_interval",
+   "tab": "performance",
+   "label": "Frame interval",
+   "help": "Own frame clock plus a patch of the game's FPS limit. Only useful if your PC already runs above 30 FPS; 16.667 = 60/s, 8.333 = 120/s, 0 = no wait. The default stays at 30. Not measured. Medium risk: patches game bytes, and refuses to apply if they do not match.",
+   "kind": "choice",
+   "name": "VICTORY_FRAME_INTERVAL_MS",
+   "default": "",
+   "presets": {
+    "performance": "",
+    "balanced": "",
+    "quality": ""
+   },
+   "effect": "fps",
+   "risk": "experimental",
+   "level": "advanced",
+   "requires": "",
+   "shader_cache": false,
+   "hardware": "highcpu",
+   "values": [
+    {
+     "value": "",
+     "label": "Game default (30 FPS)"
+    },
+    {
+     "value": "16.667",
+     "label": "60 frames/s"
+    },
+    {
+     "value": "8.333",
+     "label": "120 frames/s"
+    },
+    {
+     "value": "0",
+     "label": "No limit"
+    }
+   ]
+  },
+  {
+   "id": "title_fps",
+   "tab": "performance",
+   "label": "FPS the game believes it has",
+   "help": "Replaces the frame rate told to the game when 'Frame interval' is on. 'Do not touch' leaves the game as it is. Only matters for PCs above 30 FPS; not measured. Medium risk (byte patch).",
+   "kind": "choice",
+   "name": "VICTORY_TITLE_FPS",
+   "default": "",
+   "presets": {
+    "performance": "",
+    "balanced": "",
+    "quality": ""
+   },
+   "effect": "fps",
+   "risk": "experimental",
+   "level": "advanced",
+   "requires": "frame_interval",
+   "shader_cache": false,
+   "hardware": "highcpu",
+   "values": [
+    {
+     "value": "",
+     "label": "Automatic (default)"
+    },
+    {
+     "value": "60",
+     "label": "60"
+    },
+    {
+     "value": "120",
+     "label": "120"
+    },
+    {
+     "value": "off",
+     "label": "Do not touch"
+    }
+   ]
+  },
+  {
+   "id": "cache_cores",
+   "tab": "performance",
+   "label": "Threads on the biggest cache (X3D)",
+   "help": "On a Ryzen with two core complexes where one has stacked cache (X3D), keeps the emulator threads on the complex with more cache. Possible FPS gain on such CPUs; useless on Intel or on single-complex Ryzen. Not measured.",
+   "kind": "toggle",
+   "name": "VICTORY_CACHE_CORES",
+   "default": "0",
+   "presets": {
+    "performance": "0",
+    "balanced": "0",
+    "quality": "0"
+   },
+   "effect": "cpu",
+   "risk": "needs-test",
+   "level": "advanced",
+   "requires": "",
+   "shader_cache": false,
+   "hardware": "amd-x3d",
+   "values": [
+    {
+     "value": "0",
+     "label": "Off (default)"
+    },
+    {
+     "value": "1",
+     "label": "On (X3D Ryzen only)"
+    }
+   ]
+  },
+  {
+   "id": "lane_core",
+   "tab": "performance",
+   "label": "Dedicated submit core",
+   "help": "The submitting thread gets a core of its own. Needs 6 or more fast cores; it MAKES 6-core/6-thread CPUs WORSE. Not measured. Leave Off on a 6c/6t PC.",
+   "kind": "toggle",
+   "name": "VICTORY_LANE_CORE",
+   "default": "0",
+   "presets": {
+    "performance": "0",
+    "balanced": "0",
+    "quality": "0"
+   },
+   "effect": "cpu",
+   "risk": "needs-test",
+   "level": "advanced",
+   "requires": "",
+   "shader_cache": false,
+   "hardware": "highcpu",
+   "values": [
+    {
+     "value": "0",
+     "label": "Off (default)"
+    },
+    {
+     "value": "1",
+     "label": "On (needs 8+ threads; bad on 6c/6t)"
+    }
+   ]
+  },
+  {
+   "id": "d3d12_adapter",
+   "tab": "advanced",
+   "label": "Emulator GPU",
+   "help": "Which GPU the emulator uses. High performance picks the strongest GPU with shader model 6.6; useful on laptops with an integrated and a discrete GPU. A GPU index or part of its name can only be set through the environment. No FPS effect on desktops with one GPU.",
+   "kind": "choice",
+   "name": "VICTORY_D3D12_ADAPTER",
+   "default": "",
+   "presets": {
+    "performance": "",
+    "balanced": "",
+    "quality": ""
+   },
+   "effect": "stability",
+   "risk": "needs-test",
+   "level": "advanced",
+   "requires": "",
+   "shader_cache": false,
+   "hardware": "multi-gpu",
+   "values": [
+    {
+     "value": "",
+     "label": "Windows default"
+    },
+    {
+     "value": "auto",
+     "label": "High performance GPU"
+    }
+   ]
+  }
+ ]
+}

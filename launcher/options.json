@@ -1,0 +1,2795 @@
+{
+ "version": 1,
+ "nav": [
+  { "id": "play", "label": "PLAY" },
+  { "id": "graphics", "label": "GRAPHICS" },
+  { "id": "performance", "label": "PERFORMANCE" },
+  { "id": "system", "label": "SYSTEM" },
+  { "id": "tools", "label": "TOOLS" }
+ ],
+ "summary_chips": [
+  { "option": "display_mode", "text": "{value}", "tip": "Resolution the console reports to the game (display_mode)." },
+  { "option": "render_scale", "text": "3D {label}", "labels": { "0.5": "540P", "0.667": "720P", "0.75": "810P" }, "tip": "Internal 3D resolution (render_scale)." },
+  { "option": "own_upscaler", "text": "OWN UPSCALER", "hide_values": ["0", ""], "tip": "The emulator's own upscaler is on (own_upscaler)." },
+  { "option": "ambient_mode", "text": "{label}", "labels": { "plana": "FLAT LIGHT", "normal": "NORMAL LIGHT", "rt": "RAY TRACING" }, "tip": "Indirect lighting (ambient_mode)." },
+  { "option": "console_profile", "text": "{label}", "labels": { "series-s": "SERIES S", "series-x": "SERIES X" }, "tip": "Console profile (console_profile)." }
+ ],
+ "presets": [
+  {
+   "id": "performance",
+   "short": "LOW",
+   "label": "Max FPS",
+   "help": "Lowest resolution and the experimental CPU savers switched on, for the highest frame rate."
+  },
+  {
+   "id": "balanced",
+   "short": "MEDIUM",
+   "label": "Balanced",
+   "help": "The approved setup: 720p internal, flat lighting, proven CPU options, experimental savers off."
+  },
+  {
+   "id": "quality",
+   "short": "HIGH",
+   "label": "Quality",
+   "help": "Best image this PC can sustain: higher resolution and the texture/ambient image fixes on."
+  },
+  {
+   "id": "ultra",
+   "short": "ULTRA",
+   "inherit": "quality",
+   "label": "Ultra",
+   "help": "Everything of Quality, plus the image repairs run more often (texture look every 1000 ms, ambient settle 500 ms). Render scale stays at 0.75: 1.0 crashed on Series S and the Series S profile is never changed."
+  }
+ ],
+ "groups": [
+  {
+   "id": "res",
+   "nav": "graphics",
+   "label": "Resolution & scale",
+   "help": "3D render scale, output size, GPU memory budget and buffers.",
+   "modes": ["default", "fps", "quality"]
+  },
+  {
+   "id": "light",
+   "nav": "graphics",
+   "label": "Light & shadows",
+   "help": "Indirect lighting, ambient level, fog/air light cap and the sun fallback.",
+   "modes": ["default", "quality"],
+   "mode_labels": { "quality": "Ray tracing (slow)" }
+  },
+  {
+   "id": "imgfix",
+   "nav": "graphics",
+   "label": "Image quality & fixes",
+   "help": "Fixes for water, textures, black sun and missing objects. Off switches every fix off (not recommended).",
+   "modes": ["off", "default", "quality"],
+   "off": "all"
+  },
+  {
+   "id": "cpu",
+   "nav": "performance",
+   "label": "CPU performance",
+   "help": "CPU savers (experimental ones are off by default), approved fork options and shader warm-up. Off = experimental savers off.",
+   "modes": ["off", "default", "fps"],
+   "off": "experimental"
+  },
+  {
+   "id": "interface",
+   "nav": "system",
+   "label": "Interface",
+   "help": "On-screen button icons and the console window.",
+   "inline": true
+  },
+  {
+   "id": "controls",
+   "nav": "system",
+   "label": "Controls & aim",
+   "help": "Mouse aiming (saved to input.ini, not to the env file).",
+   "inline": true
+  },
+  {
+   "id": "advanced",
+   "nav": "performance",
+   "label": "Diagnostics & advanced",
+   "help": "Logging, F3 panel, measurement, DRED, thread counts, relay/join/indirect steps and risky switches. Options without a group land here.",
+   "modes": ["default", "fps"]
+  }
+ ],
+ "tabs": [
+  {
+   "id": "graphics",
+   "label": "Graphics"
+  },
+  {
+   "id": "performance",
+   "label": "Performance"
+  },
+  {
+   "id": "controls",
+   "label": "Controls"
+  },
+  {
+   "id": "fixes",
+   "label": "Fixes"
+  },
+  {
+   "id": "advanced",
+   "label": "Advanced (all options)"
+  }
+ ],
+ "options": [
+  {
+   "id": "render_scale",
+   "tab": "graphics",
+   "group": "res",
+   "label": "3D resolution",
+   "help": "Internal 3D resolution; the output stays 1080p on the Series S profile. Gain: the game is CPU-bound on the test PC (6 cores busy, GPU about 44-64%), so lowering it gained little FPS (per-step gain not measured); raising it gives a sharper image for more GPU time. Risk: 1.0 is not offered because it crashed on Series S; 0.75 is not tested here. Use 0.667; 0.5 only on a weak GPU.",
+   "kind": "choice",
+   "name": "ESCALA",
+   "default": "0.667",
+   "values": [
+    {
+     "value": "0.5",
+     "label": "Low - 0.5 (540p)"
+    },
+    {
+     "value": "0.667",
+     "label": "Medium - 0.667 (720p, approved)"
+    },
+    {
+     "value": "0.75",
+     "label": "High - 0.75 (810p, not yet tested here)"
+    }
+   ],
+   "presets": {
+    "performance": "0.5",
+    "balanced": "0.667",
+    "quality": "0.75"
+   },
+   "effect": "quality",
+   "risk": "safe",
+   "level": "basic",
+   "requires": "",
+   "shader_cache": false
+  },
+  {
+   "id": "own_upscaler",
+   "tab": "graphics",
+   "group": "res",
+   "label": "Own upscaler",
+   "help": "Uses the emulator's own upscaler to stretch the internal resolution up to the output size. Gain: image quality at any render scale below the output; its GPU cost was not measured. Risk: Off with a lowered scale can give a small or wrong-looking image (not tested). Keep it On whenever a render scale is set; our notes say it is needed for 0.667.",
+   "kind": "toggle",
+   "name": "VICTORY_OWN_UPSCALER",
+   "default": "1",
+   "values": [
+    {
+     "value": "0",
+     "label": "Off"
+    },
+    {
+     "value": "1",
+     "label": "On (default)"
+    }
+   ],
+   "presets": {
+    "performance": "1",
+    "balanced": "1",
+    "quality": "1"
+   },
+   "effect": "quality",
+   "risk": "safe",
+   "level": "basic",
+   "requires": "",
+   "shader_cache": false
+  },
+  {
+   "id": "ambient_mode",
+   "tab": "graphics",
+   "group": "light",
+   "modes": { "quality": "rt" },
+   "label": "Indirect lighting",
+   "help": "Without ray tracing the game shows dark blotches in low-light areas. Flat = same light everywhere: blotches gone, flatter look, no FPS cost expected (not measured). Normal = the emulator's estimate (blotches stay). Ray tracing = correct lighting but about 40 ms more per frame and not verified stable. Changing it rebuilds the shader cache (long first start). Use Flat for playing.",
+   "kind": "choice",
+   "name": "LUZ",
+   "default": "plana",
+   "values": [
+    {
+     "value": "normal",
+     "label": "Normal (estimate, dark blotches)"
+    },
+    {
+     "value": "plana",
+     "label": "Flat (no blotches, approved default)"
+    },
+    {
+     "value": "rt",
+     "label": "Ray tracing (about +40 ms/frame, experimental)"
+    }
+   ],
+   "presets": {
+    "performance": "plana",
+    "balanced": "plana",
+    "quality": "plana"
+   },
+   "effect": "quality",
+   "risk": "safe",
+   "level": "basic",
+   "requires": "",
+   "shader_cache": true
+  },
+  {
+   "id": "ambient_level",
+   "tab": "graphics",
+   "group": "light",
+   "label": "Flat light brightness",
+   "help": "Brightness of the flat ambient light; only used when Indirect lighting = Flat. 0.15 is dark, 1.0 is bright, approved 0.70. Image only: no FPS effect expected (not measured). Too low makes interiors and night too dark; too high washes out contrast. Raise it if scenes look too dark, lower it if they look flat.",
+   "kind": "number",
+   "name": "LUZ_NIVEL",
+   "default": "0.70",
+   "min": 0.15,
+   "max": 1.0,
+   "step": 0.05,
+   "presets": {
+    "performance": "0.70",
+    "balanced": "0.70",
+    "quality": "0.70"
+   },
+   "effect": "quality",
+   "risk": "safe",
+   "level": "basic",
+   "requires": "ambient_mode",
+   "shader_cache": false
+  },
+  {
+   "id": "fog_cap",
+   "tab": "graphics",
+   "group": "light",
+   "label": "Fog / air light cap",
+   "help": "Caps how much light the air (fog, haze) can add. Image only: no FPS effect expected (not measured). A low cap (0.4) caused a black sun and bands in the sky; 1.5 is the safe value. No cap lets the game's full value through (not tested here) and can look overbright. Leave it at 1.5.",
+   "kind": "choice",
+   "name": "VICTORY_AMBIENT_AIR",
+   "default": "1.5",
+   "values": [
+    {
+     "value": "1",
+     "label": "1.0 (stronger cap)"
+    },
+    {
+     "value": "1.5",
+     "label": "1.5 (safe default)"
+    },
+    {
+     "value": "2",
+     "label": "2.0 (weaker cap)"
+    },
+    {
+     "value": "",
+     "label": "No cap (untested)"
+    }
+   ],
+   "presets": {
+    "performance": "1.5",
+    "balanced": "1.5",
+    "quality": "1.5"
+   },
+   "effect": "quality",
+   "risk": "safe",
+   "level": "basic",
+   "requires": "",
+   "shader_cache": false
+  },
+  {
+   "id": "console_profile",
+   "tab": "graphics",
+   "group": "res",
+   "label": "Console profile",
+   "help": "Which console the game thinks it runs on. Series S: 1080p output, about 5 ms per frame faster. Series X: 3840x2160 output, measured at only 3-5 FPS on this PC, so it is not for playing. Changing it rebuilds the shader cache (long first start). Use Series S unless you have a very strong PC and want to experiment.",
+   "kind": "choice",
+   "name": "CONSOLA",
+   "default": "series-s",
+   "values": [
+    {
+     "value": "series-s",
+     "label": "Series S (1080p, recommended)"
+    },
+    {
+     "value": "series-x",
+     "label": "Series X (4K, very slow)"
+    }
+   ],
+   "presets": {
+    "performance": "series-s",
+    "balanced": "series-s",
+    "quality": "series-s"
+   },
+   "effect": "fps",
+   "risk": "safe",
+   "level": "basic",
+   "requires": "",
+   "shader_cache": true
+  },
+  {
+   "id": "window_size",
+   "tab": "graphics",
+   "group": "res",
+   "label": "Window size",
+   "help": "Maximum size of the game window only; the 3D resolution is set separately. No FPS gain from a smaller window by itself; a bigger one means more pixels for the upscaler to fill (small GPU cost, not measured). No known risk. Pick the size that fits your monitor.",
+   "kind": "choice",
+   "name": "VICTORY_WINDOW_MAX",
+   "default": "1280x720",
+   "values": [
+    {
+     "value": "1280x720",
+     "label": "1280x720 (default)"
+    },
+    {
+     "value": "1600x900",
+     "label": "1600x900"
+    },
+    {
+     "value": "1920x1080",
+     "label": "1920x1080"
+    }
+   ],
+   "presets": {
+    "performance": "1280x720",
+    "balanced": "1280x720",
+    "quality": "1920x1080"
+   },
+   "effect": "quality",
+   "risk": "safe",
+   "level": "basic",
+   "requires": "",
+   "shader_cache": false
+  },
+  {
+   "id": "display_mode",
+   "tab": "graphics",
+   "group": "res",
+   "label": "Reported display mode",
+   "help": "Resolution the emulated console reports to the game (WIDTHxHEIGHT). 1280x720 is the approved setup. 3840x2160 is the emulator's own default and is heavy: expect more VRAM and GPU work (not measured per step). Changing it rebuilds the shader cache (long first start). Raise it only if the GPU has spare room and you want a sharper image.",
+   "kind": "choice",
+   "name": "VICTORY_DISPLAY_MODE",
+   "default": "1280x720",
+   "values": [
+    {
+     "value": "1280x720",
+     "label": "1280x720 (default)"
+    },
+    {
+     "value": "1920x1080",
+     "label": "1920x1080"
+    },
+    {
+     "value": "2560x1440",
+     "label": "2560x1440"
+    },
+    {
+     "value": "3840x2160",
+     "label": "3840x2160 (heavy)"
+    }
+   ],
+   "presets": {
+    "performance": "1280x720",
+    "balanced": "1280x720",
+    "quality": "1920x1080"
+   },
+   "effect": "quality",
+   "risk": "safe",
+   "level": "basic",
+   "requires": "",
+   "shader_cache": true
+  },
+  {
+   "id": "hide_console",
+   "tab": "graphics",
+   "group": "interface",
+   "label": "Console window",
+   "help": "Play-Freak keeps a black console window open next to the game. Hiding it runs everything silently: warm-up progress and errors go to logs\\ultimo.log, and fatal start errors show a message box. No effect on FPS. Turn it back on if you want to watch the progress live. To reopen these settings run Freak-Settings.cmd.",
+   "kind": "toggle",
+   "name": "HIDE_CONSOLE",
+   "default": "1",
+   "values": [
+    {
+     "value": "0",
+     "label": "Show console window"
+    },
+    {
+     "value": "1",
+     "label": "Hide console window (default, silent; log in logs\\ultimo.log)"
+    }
+   ],
+   "presets": {
+    "performance": "1",
+    "balanced": "1",
+    "quality": "1"
+   },
+   "effect": "stability",
+   "risk": "safe",
+   "level": "basic",
+   "requires": "",
+   "shader_cache": false
+  },
+  {
+   "id": "texture_room",
+   "tab": "graphics",
+   "group": "res",
+   "label": "VRAM for textures (%)",
+   "help": "How much of the 8 GB card may hold texture copies. 95 uses almost all VRAM for textures: best texture quality, little headroom. Lower values leave slack so VRAM does not spill into RAM over the slow PCIe link, which would cause stutter; Max FPS preset uses 85. Effect on FPS not measured. Lower it if you see stutter or crashes after long play.",
+   "kind": "number",
+   "name": "VICTORY_TEXTURE_ROOM_PERCENT",
+   "default": "95",
+   "min": 50,
+   "max": 98,
+   "step": 1,
+   "presets": {
+    "performance": "85",
+    "balanced": "95",
+    "quality": "95"
+   },
+   "effect": "quality",
+   "risk": "safe",
+   "level": "basic",
+   "requires": "",
+   "shader_cache": false
+  },
+  {
+   "id": "card_room_targets",
+   "tab": "graphics",
+   "group": "res",
+   "label": "VRAM reserved for render targets (MB)",
+   "help": "VRAM reserved for render targets, in MB (emulator default 3072). At Series S scale the targets use about 1.3 GB, so 1800 frees VRAM for textures. Too low risks running out of target memory and crashing; too high takes VRAM from textures. Not measured. Leave it at 1800 unless you raise the render scale a lot.",
+   "kind": "number",
+   "name": "VICTORY_CARD_ROOM_FOR_TARGETS_MB",
+   "default": "1800",
+   "min": 1024,
+   "max": 4096,
+   "step": 128,
+   "presets": {
+    "performance": "1800",
+    "balanced": "1800",
+    "quality": "1800"
+   },
+   "effect": "memory",
+   "risk": "safe",
+   "level": "basic",
+   "requires": "",
+   "shader_cache": false
+  },
+  {
+   "id": "shader_wait",
+   "tab": "graphics",
+   "group": "res",
+   "label": "Shader wait per frame (ms)",
+   "help": "How long (ms) a frame may wait for a shader pipeline that is still being built before it drops the draw. Higher = fewer missing objects but longer hitches (a stuck frame can last seconds at 10000); 0 never waits: smooth, but things pop in or are missing. Not measured per step. Keep 10000; lower it only if you see long freezes while shaders compile.",
+   "kind": "choice",
+   "name": "VICTORY_PIPELINE_WAIT_MS",
+   "default": "10000",
+   "values": [
+    {
+     "value": "0",
+     "label": "0 ms - never wait (objects missing)"
+    },
+    {
+     "value": "1000",
+     "label": "1000 ms (1 s, short wait)"
+    },
+    {
+     "value": "10000",
+     "label": "10000 ms (10 s, approved default)"
+    },
+    {
+     "value": "30000",
+     "label": "30000 ms (30 s, fewest missing objects)"
+    }
+   ],
+   "presets": {
+    "performance": "1000",
+    "balanced": "10000",
+    "quality": "30000"
+   },
+   "effect": "stability",
+   "risk": "safe",
+   "level": "basic",
+   "requires": "",
+   "shader_cache": false
+  },
+  {
+   "id": "card_buffers_mb",
+   "tab": "performance",
+   "group": "res",
+   "label": "GPU buffer pool (MB)",
+   "help": "Memory for buffers kept on the video card instead of game RAM. Measured by the fork author on another PC together with other switches: 420-450 ms down to 240-350 ms per frame; not measured separately here. Takes VRAM away from textures: on an 8 GB card use 1024 if textures start to stutter. 0 turns it off. Keep 1536.",
+   "kind": "choice",
+   "name": "VICTORY_CARD_BUFFERS_MB",
+   "default": "1536",
+   "values": [
+    {
+     "value": "0",
+     "label": "0 - off (no buffers on the card)"
+    },
+    {
+     "value": "512",
+     "label": "512 MB"
+    },
+    {
+     "value": "1024",
+     "label": "1024 MB (if VRAM is tight)"
+    },
+    {
+     "value": "1536",
+     "label": "1536 MB (approved default)"
+    },
+    {
+     "value": "2048",
+     "label": "2048 MB"
+    }
+   ],
+   "presets": {
+    "performance": "1536",
+    "balanced": "1536",
+    "quality": "1536"
+   },
+   "effect": "fps",
+   "risk": "safe",
+   "level": "basic",
+   "requires": "",
+   "shader_cache": false
+  },
+  {
+   "id": "card_windows_mb",
+   "tab": "performance",
+   "group": "cpu",
+   "label": "Card windows (MB)",
+   "help": "Windows the card keeps laid over game memory, so it can read it with fewer copies. Possible CPU saver (copies are the biggest CPU item in our log: 36.5 ms and 43 MB in a heavy scene), but not measured here. Uses VRAM, so it only helps when there is free VRAM. Off by default; test it alone on a CPU-bound PC and turn off if the image glitches.",
+   "kind": "choice",
+   "name": "VICTORY_CARD_WINDOWS_MB",
+   "default": "",
+   "values": [
+    {
+     "value": "",
+     "label": "Off (default)"
+    },
+    {
+     "value": "256",
+     "label": "256 MB"
+    },
+    {
+     "value": "512",
+     "label": "512 MB"
+    }
+   ],
+   "presets": {
+    "performance": "256",
+    "balanced": "",
+    "quality": ""
+   },
+   "effect": "cpu",
+   "risk": "experimental",
+   "level": "basic",
+   "requires": "",
+   "shader_cache": false
+  },
+  {
+   "id": "send_changed",
+   "tab": "performance",
+   "group": "cpu",
+   "label": "Send only changed data",
+   "help": "Uploads only the words that changed instead of whole blocks. Possible CPU saver: copies are the biggest CPU item in our log (36.5 ms, 43 MB in a heavy scene), and the fork author reports about 78 MB/frame less over PCIe and 13-20 ms less GPU wait on their PC; not measured here. Risk: if the game rewrites the same value on top, a stale image is possible. Test alone; off if glitches.",
+   "kind": "choice",
+   "name": "VICTORY_SEND_CHANGED",
+   "default": "",
+   "values": [
+    {
+     "value": "",
+     "label": "Off (default)"
+    },
+    {
+     "value": "1",
+     "label": "On"
+    }
+   ],
+   "presets": {
+    "performance": "1",
+    "balanced": "",
+    "quality": ""
+   },
+   "effect": "cpu",
+   "risk": "experimental",
+   "level": "basic",
+   "requires": "",
+   "shader_cache": false
+  },
+  {
+   "id": "mwaitx_sleep",
+   "tab": "performance",
+   "group": "cpu",
+   "label": "Thread waits sleep (MWAITX sleep)",
+   "help": "The game waits for work with AMD instructions (monitorx/mwaitx) that an Intel CPU has to emulate by spinning, so all 6 cores sit at 100%. This makes waiting threads sleep instead, freeing cores for threads that have work. Overrides Wait backoff. Gain on a 6-core CPU: lower CPU use; not measured yet. Risk: wake-up delay could add stutter (not observed). Try it for one session.",
+   "kind": "choice",
+   "name": "VICTORY_MWAITX_SLEEP",
+   "default": "",
+   "values": [
+    {
+     "value": "",
+     "label": "Off (default)"
+    },
+    {
+     "value": "1",
+     "label": "On"
+    }
+   ],
+   "presets": {
+    "performance": "1",
+    "balanced": "",
+    "quality": ""
+   },
+   "effect": "cpu",
+   "risk": "experimental",
+   "level": "basic",
+   "requires": "",
+   "shader_cache": false
+  },
+  {
+   "id": "wait_backoff",
+   "tab": "performance",
+   "group": "cpu",
+   "label": "Wait backoff",
+   "help": "Waiting threads yield their core (1) or also sleep 100 us (2) instead of spinning at 100%. Possible CPU saving on a saturated 6-core CPU; not measured. Risk: slower wake-up could add small hitches. Ignored when 'Thread waits sleep' is on. Try 1 first, one change at a time.",
+   "kind": "choice",
+   "name": "VICTORY_WAIT_BACKOFF",
+   "default": "0",
+   "values": [
+    {
+     "value": "0",
+     "label": "0 - off (default, spin)"
+    },
+    {
+     "value": "1",
+     "label": "1 - yield the core"
+    },
+    {
+     "value": "2",
+     "label": "2 - yield and sleep 100 us"
+    }
+   ],
+   "presets": {
+    "performance": "1",
+    "balanced": "0",
+    "quality": "0"
+   },
+   "effect": "cpu",
+   "risk": "experimental",
+   "level": "basic",
+   "requires": "",
+   "shader_cache": false
+  },
+  {
+   "id": "lean_record",
+   "tab": "performance",
+   "group": "cpu",
+   "label": "Lean command recording",
+   "help": "Skips the per-call timing the diagnostic build does when recording GPU commands (about 36,000 calls per frame). Less CPU work, no visible change. Gain: not measured; our code review guessed a small saving. Risk: some F3 timing counters may show less detail. Safe to try on a CPU-bound PC.",
+   "kind": "choice",
+   "name": "VICTORY_LEAN_RECORD",
+   "default": "",
+   "values": [
+    {
+     "value": "",
+     "label": "Off (default)"
+    },
+    {
+     "value": "1",
+     "label": "On"
+    }
+   ],
+   "presets": {
+    "performance": "1",
+    "balanced": "",
+    "quality": ""
+   },
+   "effect": "cpu",
+   "risk": "experimental",
+   "level": "basic",
+   "requires": "",
+   "shader_cache": false
+  },
+  {
+   "id": "ia_dedup",
+   "tab": "performance",
+   "group": "cpu",
+   "label": "Skip repeated vertex/index views",
+   "help": "Does not re-send identical vertex/index buffer views to the driver, saving driver calls. Gain: less CPU per frame; not measured. Risk: if a view is wrongly judged identical, a mesh could draw wrong or vanish. Test alone and turn off on any visual glitch.",
+   "kind": "choice",
+   "name": "VICTORY_IA_DEDUP",
+   "default": "",
+   "values": [
+    {
+     "value": "",
+     "label": "Off (default)"
+    },
+    {
+     "value": "1",
+     "label": "On"
+    }
+   ],
+   "presets": {
+    "performance": "1",
+    "balanced": "",
+    "quality": ""
+   },
+   "effect": "cpu",
+   "risk": "experimental",
+   "level": "basic",
+   "requires": "",
+   "shader_cache": false
+  },
+  {
+   "id": "entry_memo",
+   "tab": "performance",
+   "group": "cpu",
+   "label": "Remember texture views",
+   "help": "Remembers texture-view lookups within a draw instead of redoing them. Gain: less CPU per draw; not measured. Risk: a stale lookup could show a wrong texture. Test alone and turn off if textures look wrong.",
+   "kind": "choice",
+   "name": "VICTORY_ENTRY_MEMO",
+   "default": "",
+   "values": [
+    {
+     "value": "",
+     "label": "Off (default)"
+    },
+    {
+     "value": "1",
+     "label": "On"
+    }
+   ],
+   "presets": {
+    "performance": "1",
+    "balanced": "",
+    "quality": ""
+   },
+   "effect": "cpu",
+   "risk": "experimental",
+   "level": "basic",
+   "requires": "",
+   "shader_cache": false
+  },
+  {
+   "id": "target_memo",
+   "tab": "performance",
+   "group": "cpu",
+   "label": "Remember render-target states",
+   "help": "Remembers render-target state work instead of redoing it. Gain: less CPU per frame; not measured. Risk: a stale state could cause wrong or missing effects. Test alone and turn off on any glitch.",
+   "kind": "choice",
+   "name": "VICTORY_TARGET_MEMO",
+   "default": "",
+   "values": [
+    {
+     "value": "",
+     "label": "Off (default)"
+    },
+    {
+     "value": "1",
+     "label": "On"
+    }
+   ],
+   "presets": {
+    "performance": "1",
+    "balanced": "",
+    "quality": ""
+   },
+   "effect": "cpu",
+   "risk": "experimental",
+   "level": "basic",
+   "requires": "",
+   "shader_cache": false
+  },
+  {
+   "id": "root_bind_cache",
+   "tab": "performance",
+   "group": "cpu",
+   "label": "Root bind cache",
+   "help": "Skips repeated root-signature bindings (driver calls that set nothing new). Gain: less CPU per frame; not measured. Risk: a wrongly skipped bind could draw with wrong data. Off by default; test alone and turn off if anything looks wrong.",
+   "kind": "choice",
+   "name": "VICTORY_ROOT_BIND_CACHE",
+   "default": "",
+   "values": [
+    {
+     "value": "",
+     "label": "Off (default)"
+    },
+    {
+     "value": "1",
+     "label": "On"
+    }
+   ],
+   "presets": {
+    "performance": "1",
+    "balanced": "",
+    "quality": ""
+   },
+   "effect": "cpu",
+   "risk": "experimental",
+   "level": "basic",
+   "requires": "",
+   "shader_cache": false
+  },
+  {
+   "id": "nan_scrub",
+   "tab": "performance",
+   "group": "imgfix",
+   "label": "NaN scrub (black sun fix)",
+   "help": "Replaces invalid (NaN or infinite) shader colours with 0. This fixed the black sun and the dark glare on water. No FPS cost known. Turning it Off brings the black sun back. Changing it rebuilds the shader cache (long first start). Keep it On.",
+   "kind": "toggle",
+   "name": "NAN_SCRUB",
+   "default": "1",
+   "values": [
+    {
+     "value": "0",
+     "label": "Off"
+    },
+    {
+     "value": "1",
+     "label": "On (default)"
+    }
+   ],
+   "presets": {
+    "performance": "1",
+    "balanced": "1",
+    "quality": "1"
+   },
+   "effect": "quality",
+   "risk": "safe",
+   "level": "basic",
+   "requires": "",
+   "shader_cache": true
+  },
+  {
+   "id": "patch_cbv",
+   "tab": "performance",
+   "group": "cpu",
+   "label": "Constant-buffer patch (CBV)",
+   "help": "Shaders read their constants straight from bytes: about 4.7 ms less per frame (measured). Changing it rebuilds the shader cache (long first start). Risk: if the image breaks, turn it off. Keep it On; it helps every PC.",
+   "kind": "toggle",
+   "name": "PATCH_CBV",
+   "default": "1",
+   "values": [
+    {
+     "value": "0",
+     "label": "Off"
+    },
+    {
+     "value": "1",
+     "label": "On (default)"
+    }
+   ],
+   "presets": {
+    "performance": "1",
+    "balanced": "1",
+    "quality": "1"
+   },
+   "effect": "fps",
+   "risk": "safe",
+   "level": "basic",
+   "requires": "",
+   "shader_cache": true
+  },
+  {
+   "id": "port_skip_big",
+   "tab": "performance",
+   "group": "cpu",
+   "label": "Big buffers back in VRAM",
+   "help": "Buffers of 16-128 MB go back into VRAM; the GPU was slow with everything in RAM. Gain: FPS on cards with enough VRAM; per-step gain not measured. Risk: uses more VRAM, so on a small card textures may be squeezed. Turn off if the image breaks. Keep On.",
+   "kind": "toggle",
+   "name": "PORT_SKIP_BIG",
+   "default": "1",
+   "values": [
+    {
+     "value": "0",
+     "label": "Off"
+    },
+    {
+     "value": "1",
+     "label": "On (default)"
+    }
+   ],
+   "presets": {
+    "performance": "1",
+    "balanced": "1",
+    "quality": "1"
+   },
+   "effect": "fps",
+   "risk": "safe",
+   "level": "basic",
+   "requires": "",
+   "shader_cache": false
+  },
+  {
+   "id": "dynamic_slots",
+   "tab": "performance",
+   "group": "res",
+   "label": "Descriptor slots",
+   "help": "How many view slots the emulator may use for dynamic data. NVIDIA limits the view heap to 1,000,000; with too few slots the emulator drops draws (shown as DROP in the F3 panel, objects missing). Gain: stability and no missing objects. Risk: the maximum can hit the driver limit. 524288 is approved; raise it only if you see DROP counting up.",
+   "kind": "choice",
+   "name": "VICTORY_DYNAMIC_SLOTS",
+   "default": "524288",
+   "values": [
+    {
+     "value": "262144",
+     "label": "262144 (fewer, may drop draws)"
+    },
+    {
+     "value": "524288",
+     "label": "524288 (approved default)"
+    },
+    {
+     "value": "1000000",
+     "label": "1000000 (driver maximum)"
+    }
+   ],
+   "presets": {
+    "performance": "524288",
+    "balanced": "524288",
+    "quality": "524288"
+   },
+   "effect": "stability",
+   "risk": "safe",
+   "level": "basic",
+   "requires": "",
+   "shader_cache": false
+  },
+  {
+   "id": "fetch_check",
+   "tab": "performance",
+   "group": "cpu",
+   "label": "Fetch check",
+   "help": "Re-checks memory reads that may have been torn by another thread while the game was writing. Gain: stability and no corrupted reads; tiny CPU cost, not measured. Approved fork option: keep it On. Turning it off could give random wrong data.",
+   "kind": "toggle",
+   "name": "VICTORY_FETCH_CHECK",
+   "default": "1",
+   "values": [
+    {
+     "value": "0",
+     "label": "Off"
+    },
+    {
+     "value": "1",
+     "label": "On (default)"
+    }
+   ],
+   "presets": {
+    "performance": "1",
+    "balanced": "1",
+    "quality": "1"
+   },
+   "effect": "stability",
+   "risk": "safe",
+   "level": "basic",
+   "requires": "",
+   "shader_cache": false
+  },
+  {
+   "id": "title_priorities",
+   "tab": "performance",
+   "group": "cpu",
+   "label": "Game thread priorities",
+   "help": "Use the game's own thread priorities instead of the emulator's. The approved setup keeps it off. Gain: none shown. Risk: on a 6-core CPU the game's priorities can starve the emulator's helper threads (not measured). Leave it Off.",
+   "kind": "toggle",
+   "name": "VICTORY_TITLE_PRIORITIES",
+   "default": "0",
+   "values": [
+    {
+     "value": "0",
+     "label": "Off (default)"
+    },
+    {
+     "value": "1",
+     "label": "On"
+    }
+   ],
+   "presets": {
+    "performance": "0",
+    "balanced": "0",
+    "quality": "0"
+   },
+   "effect": "cpu",
+   "risk": "safe",
+   "level": "basic",
+   "requires": "",
+   "shader_cache": false
+  },
+  {
+   "id": "card_awake",
+   "tab": "performance",
+   "group": "cpu",
+   "label": "Keep card awake",
+   "help": "Keeps the video card awake so it does not drop to a low-power state between frames. Gain: steadier frame time (not measured separately). Risk: a little more power and heat. Approved On.",
+   "kind": "toggle",
+   "name": "VICTORY_CARD_AWAKE",
+   "default": "1",
+   "values": [
+    {
+     "value": "0",
+     "label": "Off"
+    },
+    {
+     "value": "1",
+     "label": "On (default)"
+    }
+   ],
+   "presets": {
+    "performance": "1",
+    "balanced": "1",
+    "quality": "1"
+   },
+   "effect": "fps",
+   "risk": "safe",
+   "level": "basic",
+   "requires": "",
+   "shader_cache": false
+  },
+  {
+   "id": "texture_no_wait",
+   "tab": "performance",
+   "group": "cpu",
+   "label": "Texture no-wait",
+   "help": "Does not wait for textures to finish copying. Gain: a little CPU wait removed in theory; not measured here. Risk: the fork README says 0 is what removes pixelated or noisy skin, so On trades image artifacts for CPU. Keep Off; test alone only if you accept artifacts.",
+   "kind": "toggle",
+   "name": "VICTORY_TEXTURE_NO_WAIT",
+   "default": "0",
+   "values": [
+    {
+     "value": "0",
+     "label": "Off (default)"
+    },
+    {
+     "value": "1",
+     "label": "On"
+    }
+   ],
+   "presets": {
+    "performance": "0",
+    "balanced": "0",
+    "quality": "0"
+   },
+   "effect": "fps",
+   "risk": "experimental",
+   "level": "basic",
+   "requires": "",
+   "shader_cache": false
+  },
+  {
+   "id": "log_level",
+   "tab": "performance",
+   "group": "advanced",
+   "label": "Log level",
+   "help": "How much the emulator writes to logs\\ultimo.log. The default writes warnings and per-frame statistics. Errors only saves some CPU and disk (not measured); Info is verbose and costs CPU and disk. Risk: with less logging, problems are harder to diagnose. Max FPS preset uses errors only.",
+   "kind": "choice",
+   "name": "VICTORY_LOG",
+   "default": "warn,victory_gpu::host=info,victory_gpu::copystat=info,victory_gpu::list=info,victory_gpu::port=info",
+   "values": [
+    {
+     "value": "error",
+     "label": "Errors only (least CPU)"
+    },
+    {
+     "value": "warn,victory_gpu::host=info,victory_gpu::copystat=info,victory_gpu::list=info,victory_gpu::port=info",
+     "label": "Warnings + frame stats (default)"
+    },
+    {
+     "value": "info",
+     "label": "Info (verbose, costs CPU and disk)"
+    }
+   ],
+   "presets": {
+    "performance": "error",
+    "balanced": "warn,victory_gpu::host=info,victory_gpu::copystat=info,victory_gpu::list=info,victory_gpu::port=info",
+    "quality": "warn,victory_gpu::host=info,victory_gpu::copystat=info,victory_gpu::list=info,victory_gpu::port=info"
+   },
+   "effect": "cpu",
+   "risk": "safe",
+   "level": "basic",
+   "requires": "",
+   "shader_cache": false
+  },
+  {
+   "id": "panel",
+   "tab": "performance",
+   "group": "advanced",
+   "label": "F3 stats panel",
+   "help": "Shows FPS, frame time, CPU/GPU and memory at the top-left of the game (in game, F3 cycles: compact box, then the detail box stacked below it, then hidden). Drawing it is cheap (it updates every 250 ms). Off starts it hidden. Keep On while tuning; turn off for a clean image.",
+   "kind": "toggle",
+   "name": "VICTORY_PANEL",
+   "default": "1",
+   "values": [
+    {
+     "value": "0",
+     "label": "Off"
+    },
+    {
+     "value": "1",
+     "label": "On (default)"
+    }
+   ],
+   "presets": {
+    "performance": "1",
+    "balanced": "1",
+    "quality": "1"
+   },
+   "effect": "cpu",
+   "risk": "safe",
+   "level": "basic",
+   "requires": "",
+   "shader_cache": false
+  },
+  {
+   "id": "warm_up",
+   "tab": "performance",
+   "group": "cpu",
+   "label": "Shader warm-up before start",
+   "help": "Prepares the known shader pipelines with a progress bar before the game opens. Gain: much less stutter once playing. Cost: the first start can take a long time (limited by the time limit below). Use On; turn off only if you accept stutter for a quick start.",
+   "kind": "toggle",
+   "name": "AQUECER",
+   "default": "1",
+   "values": [
+    {
+     "value": "0",
+     "label": "Off"
+    },
+    {
+     "value": "1",
+     "label": "On (default)"
+    }
+   ],
+   "presets": {
+    "performance": "1",
+    "balanced": "1",
+    "quality": "1"
+   },
+   "effect": "stability",
+   "risk": "safe",
+   "level": "basic",
+   "requires": "",
+   "shader_cache": false
+  },
+  {
+   "id": "warm_up_max",
+   "tab": "performance",
+   "group": "cpu",
+   "label": "Warm-up time limit (min)",
+   "help": "Maximum minutes the warm-up may run (0 = no limit). It continues where it stopped on the next start. Higher = fewer stutters sooner, but a longer wait before the game. Only used when warm-up is On. Max FPS preset uses 10, Quality uses no limit.",
+   "kind": "number",
+   "name": "AQUECER_MAX_MIN",
+   "default": "20",
+   "min": 0,
+   "max": 240,
+   "step": 5,
+   "presets": {
+    "performance": "10",
+    "balanced": "20",
+    "quality": "0"
+   },
+   "effect": "stability",
+   "risk": "safe",
+   "level": "basic",
+   "requires": "warm_up",
+   "shader_cache": false
+  },
+  {
+   "id": "prompts",
+   "tab": "controls",
+   "group": "interface",
+   "label": "Button prompts",
+   "help": "Xbox = the original on-screen controller buttons. PC = keyboard and mouse icons (needs the PC-icons mod, built on first use; the first PC start takes longer). No FPS effect. Use PC if you play with keyboard and mouse.",
+   "kind": "choice",
+   "name": "USAR_ICONES_PC",
+   "default": "0",
+   "values": [
+    {
+     "value": "0",
+     "label": "Xbox buttons (default)"
+    },
+    {
+     "value": "1",
+     "label": "PC keyboard icons"
+    }
+   ],
+   "special": "prompts",
+   "presets": {
+    "performance": "0",
+    "balanced": "0",
+    "quality": "0"
+   },
+   "effect": "input",
+   "risk": "safe",
+   "level": "basic",
+   "requires": "",
+   "shader_cache": false
+  },
+  {
+   "id": "mouse_enabled",
+   "tab": "controls",
+   "group": "controls",
+   "label": "Mouse aiming",
+   "help": "Use the mouse for camera and aiming (F4 toggles it in game). No FPS effect. Turn off if you play with a controller and the mouse gets in the way.",
+   "kind": "toggle",
+   "name": "MOUSE_ENABLED",
+   "default": "1",
+   "values": [
+    {
+     "value": "0",
+     "label": "Off"
+    },
+    {
+     "value": "1",
+     "label": "On (default)"
+    }
+   ],
+   "input_ini": "MouseEnabled",
+   "presets": {
+    "performance": "1",
+    "balanced": "1",
+    "quality": "1"
+   },
+   "effect": "input",
+   "risk": "safe",
+   "level": "basic",
+   "requires": "",
+   "shader_cache": false
+  },
+  {
+   "id": "mouse_sensitivity",
+   "tab": "controls",
+   "group": "controls",
+   "label": "Mouse sensitivity",
+   "help": "Mouse camera speed. 0.81 is the tuned default. Higher turns faster but is harder to aim; lower is slower and more precise. Input only, no FPS effect.",
+   "kind": "number",
+   "name": "MOUSE_SENSITIVITY",
+   "default": "0.81",
+   "min": 0.05,
+   "max": 10,
+   "step": 0.01,
+   "input_ini": "MouseSensitivity",
+   "presets": {
+    "performance": "0.81",
+    "balanced": "0.81",
+    "quality": "0.81"
+   },
+   "effect": "input",
+   "risk": "safe",
+   "level": "basic",
+   "requires": "mouse_enabled",
+   "shader_cache": false
+  },
+  {
+   "id": "mouse_boost",
+   "tab": "controls",
+   "group": "controls",
+   "label": "Mouse camera boost",
+   "help": "Extra multiplier applied on top of the sensitivity for camera turning with the mouse. 1.6 is the tuned default. Higher = faster camera with less hand movement but coarser aim. Input only.",
+   "kind": "number",
+   "name": "MOUSE_BOOST",
+   "default": "1.6",
+   "min": 1.0,
+   "max": 3.0,
+   "step": 0.1,
+   "input_ini": "MouseCameraBoost",
+   "presets": {
+    "performance": "1.6",
+    "balanced": "1.6",
+    "quality": "1.6"
+   },
+   "effect": "input",
+   "risk": "safe",
+   "level": "basic",
+   "requires": "mouse_enabled",
+   "shader_cache": false
+  },
+  {
+   "id": "mouse_deadzone",
+   "tab": "controls",
+   "group": "controls",
+   "label": "Mouse deadzone",
+   "help": "Smallest mouse movement that registers. Higher hides jitter and drift but feels less precise for tiny aim corrections. 0.017 is the tuned default. Input only.",
+   "kind": "number",
+   "name": "MOUSE_DEADZONE",
+   "default": "0.017",
+   "min": 0,
+   "max": 0.2,
+   "step": 0.001,
+   "input_ini": "MouseDeadzone",
+   "presets": {
+    "performance": "0.017",
+    "balanced": "0.017",
+    "quality": "0.017"
+   },
+   "effect": "input",
+   "risk": "safe",
+   "level": "basic",
+   "requires": "mouse_enabled",
+   "shader_cache": false
+  },
+  {
+   "id": "mouse_invert_y",
+   "tab": "controls",
+   "group": "controls",
+   "label": "Invert mouse Y",
+   "help": "Inverts vertical mouse look (push forward to look down). Off is the normal setting. Input only, no FPS effect.",
+   "kind": "toggle",
+   "name": "MOUSE_INVERT_Y",
+   "default": "0",
+   "values": [
+    {
+     "value": "0",
+     "label": "Off (default)"
+    },
+    {
+     "value": "1",
+     "label": "On"
+    }
+   ],
+   "input_ini": "MouseInvertY",
+   "presets": {
+    "performance": "0",
+    "balanced": "0",
+    "quality": "0"
+   },
+   "effect": "input",
+   "risk": "safe",
+   "level": "basic",
+   "requires": "mouse_enabled",
+   "shader_cache": false
+  },
+  {
+   "id": "mouse_config",
+   "tab": "controls",
+   "group": "controls",
+   "label": "Mouse aiming window",
+   "help": "Opens the mouse aiming helper window (handled by the launcher, writes nothing itself).",
+   "kind": "special",
+   "name": "",
+   "default": "",
+   "special": "mouse_config",
+   "presets": {
+    "performance": "",
+    "balanced": "",
+    "quality": ""
+   },
+   "effect": "input",
+   "risk": "safe",
+   "level": "basic",
+   "requires": "",
+   "shader_cache": false
+  },
+  {
+   "id": "water_xor",
+   "tab": "fixes",
+   "group": "imgfix",
+   "label": "Water height readback fix (boats)",
+   "help": "Fixes the water height value read back by the CPU so boats and objects sit on the water correctly. Costs almost nothing (not measured). Turning it Off can leave boats floating or sunk. Keep On.",
+   "kind": "toggle",
+   "name": "VICTORY_WATER_XOR",
+   "default": "1",
+   "values": [
+    {
+     "value": "0",
+     "label": "Off"
+    },
+    {
+     "value": "1",
+     "label": "On (default)"
+    }
+   ],
+   "presets": {
+    "performance": "1",
+    "balanced": "1",
+    "quality": "1"
+   },
+   "effect": "quality",
+   "risk": "safe",
+   "level": "basic",
+   "requires": "",
+   "shader_cache": false
+  },
+  {
+   "id": "bc7_rotation",
+   "tab": "fixes",
+   "group": "imgfix",
+   "label": "BC7 rotation fix (black spots)",
+   "help": "Corrects a BC7 texture block rotation that caused black spots on textures. Image fix with no known FPS cost. Off brings the black spots back. Keep On.",
+   "kind": "toggle",
+   "name": "VICTORY_BC7_ROTATION",
+   "default": "1",
+   "values": [
+    {
+     "value": "0",
+     "label": "Off"
+    },
+    {
+     "value": "1",
+     "label": "On (default)"
+    }
+   ],
+   "presets": {
+    "performance": "1",
+    "balanced": "1",
+    "quality": "1"
+   },
+   "effect": "quality",
+   "risk": "safe",
+   "level": "basic",
+   "requires": "",
+   "shader_cache": false
+  },
+  {
+   "id": "raw_view_clamp",
+   "tab": "fixes",
+   "group": "imgfix",
+   "label": "Raw view clamp (black spots)",
+   "help": "Clamps raw buffer views so reads past their end do not produce black spots. Image fix with no known FPS cost. Off can bring back black spots. Keep On.",
+   "kind": "toggle",
+   "name": "VICTORY_RAW_VIEW_CLAMP",
+   "default": "1",
+   "values": [
+    {
+     "value": "0",
+     "label": "Off"
+    },
+    {
+     "value": "1",
+     "label": "On (default)"
+    }
+   ],
+   "presets": {
+    "performance": "1",
+    "balanced": "1",
+    "quality": "1"
+   },
+   "effect": "quality",
+   "risk": "safe",
+   "level": "basic",
+   "requires": "",
+   "shader_cache": false
+  },
+  {
+   "id": "heap_recheck",
+   "tab": "fixes",
+   "group": "imgfix",
+   "label": "Recheck changed textures",
+   "help": "Keeps re-checking heap textures that changed after loading, which removes stale or black textures. Small CPU cost (about one 48 KiB check per changed texture every 400 frames, an estimate). Off can leave old or black textures on screen. Keep On.",
+   "kind": "toggle",
+   "name": "VICTORY_HEAP_RECHECK_FOREVER",
+   "default": "1",
+   "values": [
+    {
+     "value": "0",
+     "label": "Off"
+    },
+    {
+     "value": "1",
+     "label": "On (default)"
+    }
+   ],
+   "presets": {
+    "performance": "1",
+    "balanced": "1",
+    "quality": "1"
+   },
+   "effect": "quality",
+   "risk": "safe",
+   "level": "basic",
+   "requires": "",
+   "shader_cache": false
+  },
+  {
+   "id": "typed_store_check",
+   "tab": "fixes",
+   "group": "imgfix",
+   "label": "Typed UAV check (device loss)",
+   "help": "Checks typed UAV (GPU write) stores so a bad write cannot make the GPU device get lost, which closes the game. Small cost, not measured. Off risks a crash with 'device removed'. Keep On.",
+   "kind": "toggle",
+   "name": "VICTORY_TYPED_STORE_CHECK",
+   "default": "1",
+   "values": [
+    {
+     "value": "0",
+     "label": "Off"
+    },
+    {
+     "value": "1",
+     "label": "On (default)"
+    }
+   ],
+   "presets": {
+    "performance": "1",
+    "balanced": "1",
+    "quality": "1"
+   },
+   "effect": "quality",
+   "risk": "safe",
+   "level": "basic",
+   "requires": "",
+   "shader_cache": false
+  },
+  {
+   "id": "null_cbv",
+   "tab": "fixes",
+   "group": "imgfix",
+   "label": "Null CBV clears slot",
+   "help": "An empty constant buffer clears its slot instead of reusing stale data from an earlier draw. Fixes wrong values showing on some objects. No known FPS cost. Off can bring back wrong colours or shapes. Keep On.",
+   "kind": "toggle",
+   "name": "VICTORY_NULL_CBV",
+   "default": "1",
+   "values": [
+    {
+     "value": "0",
+     "label": "Off"
+    },
+    {
+     "value": "1",
+     "label": "On (default)"
+    }
+   ],
+   "presets": {
+    "performance": "1",
+    "balanced": "1",
+    "quality": "1"
+   },
+   "effect": "quality",
+   "risk": "safe",
+   "level": "basic",
+   "requires": "",
+   "shader_cache": false
+  },
+  {
+   "id": "pool_small",
+   "tab": "fixes",
+   "group": "imgfix",
+   "label": "Pool small textures at 4 KiB",
+   "help": "Packs small textures in 4 KiB pieces instead of 64 KiB blocks. Gain: saves VRAM, useful on 8 GB cards; the fork author left it Off by default. Risk: not measured here. Turn off only if you see new texture problems.",
+   "kind": "toggle",
+   "name": "VICTORY_POOL_SMALL",
+   "default": "1",
+   "values": [
+    {
+     "value": "0",
+     "label": "Off"
+    },
+    {
+     "value": "1",
+     "label": "On (default)"
+    }
+   ],
+   "presets": {
+    "performance": "1",
+    "balanced": "1",
+    "quality": "1"
+   },
+   "effect": "quality",
+   "risk": "safe",
+   "level": "basic",
+   "requires": "",
+   "shader_cache": false
+  },
+  {
+   "id": "texture_look_ms",
+   "tab": "fixes",
+   "group": "imgfix",
+   "label": "Texture look interval (ms)",
+   "help": "Re-examines textures every N ms to repair black spots left after streaming. Gain: fewer black or missing textures. Cost: a small CPU load (not measured); shorter intervals cost more. Experimental, off by default; 1500 is the suggested value (Quality preset). Use it if you still see black spots.",
+   "kind": "choice",
+   "name": "VICTORY_TEXTURE_LOOK_MS",
+   "default": "",
+   "values": [
+    {
+     "value": "",
+     "label": "Off (default)"
+    },
+    {
+     "value": "1000",
+     "label": "Every 1000 ms"
+    },
+    {
+     "value": "1500",
+     "label": "Every 1500 ms (suggested)"
+    },
+    {
+     "value": "3000",
+     "label": "Every 3000 ms (lighter)"
+    }
+   ],
+   "presets": {
+    "performance": "",
+    "balanced": "",
+    "quality": "1500",
+    "ultra": "1000"
+   },
+   "effect": "quality",
+   "risk": "experimental",
+   "level": "basic",
+   "requires": "",
+   "shader_cache": false
+  },
+  {
+   "id": "ambient_settle",
+   "tab": "fixes",
+   "group": "imgfix",
+   "label": "Ambient settle (dark patches)",
+   "help": "Lets the ambient light settle for a moment after a scene change to remove dark patches. Gain: fewer dark patches. Cost: a short delay before the light is final and a little CPU (not measured). Experimental, off by default; Quality preset uses 250 ms.",
+   "kind": "choice",
+   "name": "VICTORY_AMBIENT_SETTLE",
+   "default": "",
+   "values": [
+    {
+     "value": "",
+     "label": "Off (default)"
+    },
+    {
+     "value": "250,3",
+     "label": "250 ms (Quality preset)"
+    },
+    {
+     "value": "500,3",
+     "label": "500 ms (stronger)"
+    }
+   ],
+   "presets": {
+    "performance": "",
+    "balanced": "",
+    "quality": "250,3",
+    "ultra": "500,3"
+   },
+   "effect": "quality",
+   "risk": "experimental",
+   "level": "basic",
+   "requires": "",
+   "shader_cache": false
+  },
+  {
+   "id": "water_skip",
+   "tab": "fixes",
+   "group": "light",
+   "label": "Water light skip",
+   "help": "Skips some water light shader work. Possible small GPU gain (not measured) but water may look wrong. Changing it rebuilds the shader cache (long first start). Experimental, off by default; leave it off unless you want to experiment.",
+   "kind": "choice",
+   "name": "VICTORY_WATER_SKIP",
+   "default": "",
+   "values": [
+    {
+     "value": "",
+     "label": "Off (default)"
+    },
+    {
+     "value": "1",
+     "label": "On"
+    }
+   ],
+   "presets": {
+    "performance": "",
+    "balanced": "",
+    "quality": ""
+   },
+   "effect": "quality",
+   "risk": "experimental",
+   "level": "basic",
+   "requires": "",
+   "shader_cache": true
+  },
+  {
+   "id": "thread_ticket",
+   "tab": "fixes",
+   "group": "imgfix",
+   "label": "Thread ticket",
+   "help": "Uses an alternative thread-handling method in shader code (a NVIDIA-specific fix). May fix rare GPU hangs or corruption; no FPS gain expected. Changing it recompiles all shaders (long first start). Experimental, off by default; turn on only if you have such problems.",
+   "kind": "choice",
+   "name": "VICTORY_THREAD_TICKET",
+   "default": "",
+   "values": [
+    {
+     "value": "",
+     "label": "Off (default)"
+    },
+    {
+     "value": "1",
+     "label": "On"
+    }
+   ],
+   "presets": {
+    "performance": "",
+    "balanced": "",
+    "quality": ""
+   },
+   "effect": "stability",
+   "risk": "experimental",
+   "level": "basic",
+   "requires": "",
+   "shader_cache": true
+  },
+  {
+   "id": "texture_back",
+   "tab": "fixes",
+   "group": "imgfix",
+   "label": "Texture read-back kinds (water)",
+   "help": "Which water textures are copied back to the CPU (needed for water height and boats). All 4 is the default. Fewer = less CPU work but water or boats may look wrong; one of the 4 types fails to tile in our logs. Experimental, effect not measured. Keep All 4.",
+   "kind": "choice",
+   "name": "VICTORY_TEXTURE_BACK",
+   "default": "1",
+   "values": [
+    {
+     "value": "1",
+     "label": "All 4 (default)"
+    },
+    {
+     "value": "256x256f41",
+     "label": "Height map only"
+    },
+    {
+     "value": "256x256f16,64x64f16,128x128f36",
+     "label": "All except the height map"
+    },
+    {
+     "value": "0",
+     "label": "None (water may look wrong)"
+    }
+   ],
+   "presets": {
+    "performance": "1",
+    "balanced": "1",
+    "quality": "1"
+   },
+   "effect": "quality",
+   "risk": "experimental",
+   "level": "basic",
+   "requires": "",
+   "shader_cache": false
+  },
+  {
+   "id": "skip_passes",
+   "tab": "performance",
+   "group": "interface",
+   "nav": "performance",
+   "label": "Skip frames",
+   "help": "Skips the most expensive graphics passes of each frame, so the processor has less to translate and the video card less to draw: higher FPS in theory. What it can cause: water and reflections turn white or look degraded, missing shadows or light, flicker, parts of the scene not drawn. In our tests on this PC it did not raise FPS (the game is limited by the processor, not by these passes), so keep it Off unless your PC is different. Higher = skips more = more FPS but more image damage.",
+   "kind": "choice",
+   "name": "PULAR_PASSES",
+   "default": "0",
+   "values": [
+    {
+     "value": "0",
+     "label": "Off (default)"
+    },
+    {
+     "value": "4",
+     "label": "Light (skip 4)"
+    },
+    {
+     "value": "5",
+     "label": "Medium (skip 5)"
+    },
+    {
+     "value": "7",
+     "label": "Strong (skip 7)"
+    },
+    {
+     "value": "10",
+     "label": "Maximum (skip 10)"
+    }
+   ],
+   "effect": "fps",
+   "risk": "experimental",
+   "level": "basic",
+   "requires": "",
+   "shader_cache": false
+  },
+  {
+   "id": "patch_constants",
+   "tab": "advanced",
+   "group": "advanced",
+   "label": "Port 1: GPU reads constants (PATCH_CONSTANTES)",
+   "help": "The GPU reads the constants instead of the CPU (port 1). Measured: it doubles GPU time, so FPS drops. Listed only for testing. Do NOT enable.",
+   "kind": "toggle",
+   "name": "PATCH_CONSTANTES",
+   "default": "0",
+   "values": [
+    {
+     "value": "0",
+     "label": "Off (default)"
+    },
+    {
+     "value": "1",
+     "label": "On"
+    }
+   ],
+   "effect": "fps",
+   "risk": "needs-test",
+   "level": "advanced",
+   "requires": "",
+   "shader_cache": false
+  },
+  {
+   "id": "bvh_miss",
+   "tab": "advanced",
+   "group": "advanced",
+   "label": "BVH miss (ray walk ends at root)",
+   "help": "Our own ray-walk end rule for ray tracing (it ends at the root). Never run in the game, so it is untested; it may darken rooms. Changing it rebuilds the shader cache (long first start). Leave Off.",
+   "kind": "toggle",
+   "name": "BVH_MISS",
+   "default": "0",
+   "values": [
+    {
+     "value": "0",
+     "label": "Off (default)"
+    },
+    {
+     "value": "1",
+     "label": "On"
+    }
+   ],
+   "effect": "quality",
+   "risk": "needs-test",
+   "level": "advanced",
+   "requires": "",
+   "shader_cache": true
+  },
+  {
+   "id": "texture_cap",
+   "tab": "advanced",
+   "group": "advanced",
+   "label": "Texture size cap (px)",
+   "help": "Caps the side length of textures in pixels to save VRAM and bandwidth. Caps of 64 and 256 closed the game (GPU device removed); 512 and 1024 were not tested. Lower caps also blur textures. Keep 0 (off).",
+   "kind": "choice",
+   "name": "TEXTURAS",
+   "default": "0",
+   "values": [
+    {
+     "value": "0",
+     "label": "0 - off (default, recommended)"
+    },
+    {
+     "value": "512",
+     "label": "512 px (untested)"
+    },
+    {
+     "value": "1024",
+     "label": "1024 px (untested)"
+    }
+   ],
+   "effect": "fps",
+   "risk": "needs-test",
+   "level": "advanced",
+   "requires": "",
+   "shader_cache": false
+  },
+  {
+   "id": "otim_fused",
+   "tab": "advanced",
+   "group": "advanced",
+   "label": "Compare and copy in one pass",
+   "help": "Compares and copies memory in a single pass. Possible CPU saving; not measured. Risk: wrong or stale data if a bug exists. Experimental, off by default; turn off if the image breaks.",
+   "kind": "toggle",
+   "name": "OTIM_FUSED",
+   "default": "0",
+   "values": [
+    {
+     "value": "0",
+     "label": "Off (default)"
+    },
+    {
+     "value": "1",
+     "label": "On"
+    }
+   ],
+   "effect": "cpu",
+   "risk": "experimental",
+   "level": "advanced",
+   "requires": "",
+   "shader_cache": false
+  },
+  {
+   "id": "otim_retired",
+   "tab": "advanced",
+   "group": "advanced",
+   "label": "Retired list in 16 shards",
+   "help": "Splits the retired-resources list into 16 pieces with a lock each, so threads wait less for one another. Possible CPU saving on multi-core CPUs; not measured. Experimental but on by default; turn off if something breaks.",
+   "kind": "toggle",
+   "name": "OTIM_RETIRED",
+   "default": "1",
+   "values": [
+    {
+     "value": "0",
+     "label": "Off"
+    },
+    {
+     "value": "1",
+     "label": "On (default)"
+    }
+   ],
+   "effect": "cpu",
+   "risk": "experimental",
+   "level": "advanced",
+   "requires": "",
+   "shader_cache": false
+  },
+  {
+   "id": "otim_spans",
+   "tab": "advanced",
+   "group": "advanced",
+   "label": "Spans quick path",
+   "help": "Descriptor writes without a placed texture skip the single shared spans lock. Possible CPU saving; not measured. Experimental but on by default; turn off if something breaks.",
+   "kind": "toggle",
+   "name": "OTIM_SPANS",
+   "default": "1",
+   "values": [
+    {
+     "value": "0",
+     "label": "Off"
+    },
+    {
+     "value": "1",
+     "label": "On (default)"
+    }
+   ],
+   "effect": "cpu",
+   "risk": "experimental",
+   "level": "advanced",
+   "requires": "",
+   "shader_cache": false
+  },
+  {
+   "id": "otim_sync",
+   "tab": "advanced",
+   "group": "advanced",
+   "label": "Heap sync in place",
+   "help": "Heap record sync reads game memory in place without copying pages first. Possible CPU saving; not measured. Experimental but on by default; turn off if something breaks.",
+   "kind": "toggle",
+   "name": "OTIM_SYNC",
+   "default": "1",
+   "values": [
+    {
+     "value": "0",
+     "label": "Off"
+    },
+    {
+     "value": "1",
+     "label": "On (default)"
+    }
+   ],
+   "effect": "cpu",
+   "risk": "experimental",
+   "level": "advanced",
+   "requires": "",
+   "shader_cache": false
+  },
+  {
+   "id": "thin_threads",
+   "tab": "advanced",
+   "group": "advanced",
+   "label": "Thin threads",
+   "help": "Number of threads for the 'thin' command-list work. Tuned for 6 cores (4 approved). More threads than free cores cause context switches; our review suggests trying 3 on 6 cores, but that was not measured and could even be slower. Change one value at a time.",
+   "kind": "choice",
+   "name": "VICTORY_THIN_THREADS",
+   "default": "4",
+   "values": [
+    {
+     "value": "2",
+     "label": "2 threads"
+    },
+    {
+     "value": "3",
+     "label": "3 threads"
+    },
+    {
+     "value": "4",
+     "label": "4 threads (approved default)"
+    },
+    {
+     "value": "6",
+     "label": "6 threads"
+    }
+   ],
+   "effect": "cpu",
+   "risk": "safe",
+   "level": "advanced",
+   "requires": "",
+   "shader_cache": false
+  },
+  {
+   "id": "under_threads",
+   "tab": "advanced",
+   "group": "advanced",
+   "label": "Under threads",
+   "help": "Number of threads for the under-copy work. Tuned for 6 cores (3 approved). More threads than free cores cost context switches; our review suggests trying 2, but nothing was measured. Change one value at a time.",
+   "kind": "choice",
+   "name": "VICTORY_UNDER_THREADS",
+   "default": "3",
+   "values": [
+    {
+     "value": "2",
+     "label": "2 threads"
+    },
+    {
+     "value": "3",
+     "label": "3 threads (approved default)"
+    },
+    {
+     "value": "4",
+     "label": "4 threads"
+    }
+   ],
+   "effect": "cpu",
+   "risk": "safe",
+   "level": "advanced",
+   "requires": "",
+   "shader_cache": false
+  },
+  {
+   "id": "view_threads",
+   "tab": "advanced",
+   "group": "advanced",
+   "label": "View threads",
+   "help": "Number of threads for texture-view work. Tuned for 6 cores (3 approved). More threads than free cores cost context switches; our review suggests trying 2, but nothing was measured. Change one value at a time.",
+   "kind": "choice",
+   "name": "VICTORY_VIEW_THREADS",
+   "default": "3",
+   "values": [
+    {
+     "value": "2",
+     "label": "2 threads"
+    },
+    {
+     "value": "3",
+     "label": "3 threads (approved default)"
+    },
+    {
+     "value": "4",
+     "label": "4 threads"
+    }
+   ],
+   "effect": "cpu",
+   "risk": "safe",
+   "level": "advanced",
+   "requires": "",
+   "shader_cache": false
+  },
+  {
+   "id": "pipeline_workers",
+   "tab": "advanced",
+   "group": "advanced",
+   "label": "Shader pipeline workers",
+   "help": "Background threads that build shader pipelines. They only matter until the pipeline book is empty (warm-up and new areas). More = faster compile but they compete with the game for the 6 cores. 3 is approved; not measured otherwise.",
+   "kind": "choice",
+   "name": "VICTORY_PIPELINE_WORKERS",
+   "default": "3",
+   "values": [
+    {
+     "value": "2",
+     "label": "2 threads"
+    },
+    {
+     "value": "3",
+     "label": "3 threads (approved default)"
+    },
+    {
+     "value": "4",
+     "label": "4 threads"
+    }
+   ],
+   "effect": "cpu",
+   "risk": "safe",
+   "level": "advanced",
+   "requires": "",
+   "shader_cache": false
+  },
+  {
+   "id": "late_wait",
+   "tab": "advanced",
+   "group": "advanced",
+   "label": "Late wait",
+   "help": "How the CPU waits for late-arriving GPU work. The approved value 3 was part of the set the fork author measured (420-450 ms down to 240-350 ms per frame, with other switches). Lower values were not measured here. Leave at 3.",
+   "kind": "choice",
+   "name": "VICTORY_LATE_WAIT",
+   "default": "3",
+   "values": [
+    {
+     "value": "1",
+     "label": "1"
+    },
+    {
+     "value": "2",
+     "label": "2"
+    },
+    {
+     "value": "3",
+     "label": "3 (approved default)"
+    }
+   ],
+   "effect": "fps",
+   "risk": "safe",
+   "level": "advanced",
+   "requires": "",
+   "shader_cache": false
+  },
+  {
+   "id": "card_buffers_min_kb",
+   "tab": "advanced",
+   "group": "res",
+   "label": "Card buffers minimum (KB)",
+   "help": "Buffers smaller than this stay in RAM instead of the card. 1024 KB is approved (about 85 copies on the card). A fork reported 64 raised FPS from about 14 to about 20 with 2048 MB on its PC, but our approved setup keeps 1024. A lower value puts many more buffers in VRAM.",
+   "kind": "choice",
+   "name": "VICTORY_CARD_BUFFERS_MIN_KB",
+   "default": "1024",
+   "values": [
+    {
+     "value": "64",
+     "label": "64 KB (many small buffers on the card)"
+    },
+    {
+     "value": "1024",
+     "label": "1024 KB (approved default)"
+    }
+   ],
+   "effect": "memory",
+   "risk": "safe",
+   "level": "advanced",
+   "requires": "",
+   "shader_cache": false
+  },
+  {
+   "id": "placed_order",
+   "tab": "advanced",
+   "group": "advanced",
+   "label": "Placed order",
+   "help": "Cuts command submission and fills the constant ring on the card instead of waiting for the CPU. Possible CPU saving; not measured. Experimental but on by default; turn off if the image breaks.",
+   "kind": "toggle",
+   "name": "VICTORY_PLACED_ORDER",
+   "default": "1",
+   "values": [
+    {
+     "value": "0",
+     "label": "Off"
+    },
+    {
+     "value": "1",
+     "label": "On (default)"
+    }
+   ],
+   "effect": "cpu",
+   "risk": "experimental",
+   "level": "advanced",
+   "requires": "",
+   "shader_cache": false
+  },
+  {
+   "id": "pipeline_book",
+   "tab": "advanced",
+   "group": "advanced",
+   "label": "Pipeline book",
+   "help": "Records the shader pipelines the game makes so the warm-up can prepare them next time. Cost: a little disk. Off means the warm-up has nothing new to prepare. Keep On.",
+   "kind": "toggle",
+   "name": "VICTORY_PIPELINE_BOOK",
+   "default": "1",
+   "values": [
+    {
+     "value": "0",
+     "label": "Off"
+    },
+    {
+     "value": "1",
+     "label": "On (default)"
+    }
+   ],
+   "effect": "stability",
+   "risk": "safe",
+   "level": "advanced",
+   "requires": "",
+   "shader_cache": false
+  },
+  {
+   "id": "sun_fallback",
+   "tab": "advanced",
+   "group": "light",
+   "label": "Sun fallback log",
+   "help": "Only logs which sun, reflection and sky passes run. No image change and no FPS effect. Leave On.",
+   "kind": "toggle",
+   "name": "VICTORY_SUN_FALLBACK",
+   "default": "1",
+   "values": [
+    {
+     "value": "0",
+     "label": "Off"
+    },
+    {
+     "value": "1",
+     "label": "On (default)"
+    }
+   ],
+   "effect": "stability",
+   "risk": "safe",
+   "level": "advanced",
+   "requires": "",
+   "shader_cache": false
+  },
+  {
+   "id": "measure",
+   "tab": "advanced",
+   "group": "advanced",
+   "label": "Measurement mode",
+   "help": "gpu = measures GPU time per pass: the game becomes MUCH slower. cpu = samples threads at 240-270 s. For measuring only; for daily play use Off.",
+   "kind": "choice",
+   "name": "MEDIR",
+   "default": "nao",
+   "values": [
+    {
+     "value": "nao",
+     "label": "Off (default)"
+    },
+    {
+     "value": "gpu",
+     "label": "GPU timing (game much slower)"
+    },
+    {
+     "value": "cpu",
+     "label": "CPU profile (sampling)"
+    }
+   ],
+   "effect": "fps",
+   "risk": "needs-test",
+   "level": "advanced",
+   "requires": "",
+   "shader_cache": false
+  },
+  {
+   "id": "recycle_deferred",
+   "tab": "advanced",
+   "group": "advanced",
+   "label": "Recycle deferred lists",
+   "help": "Reuses deferred command lists instead of allocating new ones. Less CPU work; not measured separately. On by default. Turn off only if you see wrong draws.",
+   "kind": "toggle",
+   "name": "VICTORY_RECYCLE_DEFERRED",
+   "default": "1",
+   "values": [
+    {
+     "value": "0",
+     "label": "Off"
+    },
+    {
+     "value": "1",
+     "label": "On (default)"
+    }
+   ],
+   "effect": "cpu",
+   "risk": "safe",
+   "level": "advanced",
+   "requires": "",
+   "shader_cache": false
+  },
+  {
+   "id": "helper_priority",
+   "tab": "advanced",
+   "group": "advanced",
+   "label": "Helper thread priority",
+   "help": "Raises the priority of helper threads so they are not starved by the game threads. On by default. Risk: on a saturated 6-core CPU other programs may stutter. Keep On.",
+   "kind": "toggle",
+   "name": "VICTORY_HELPER_PRIORITY",
+   "default": "1",
+   "values": [
+    {
+     "value": "0",
+     "label": "Off"
+    },
+    {
+     "value": "1",
+     "label": "On (default)"
+    }
+   ],
+   "effect": "cpu",
+   "risk": "safe",
+   "level": "advanced",
+   "requires": "",
+   "shader_cache": false
+  },
+  {
+   "id": "filler_stats",
+   "tab": "advanced",
+   "group": "advanced",
+   "label": "Filler stats",
+   "help": "Extra statistics about fill work. Diagnostics only: costs CPU and gives no visible benefit. Leave Off.",
+   "kind": "choice",
+   "name": "VICTORY_FILLER_STATS",
+   "default": "",
+   "values": [
+    {
+     "value": "",
+     "label": "Off (default)"
+    },
+    {
+     "value": "1",
+     "label": "On"
+    }
+   ],
+   "effect": "cpu",
+   "risk": "safe",
+   "level": "advanced",
+   "requires": "",
+   "shader_cache": false
+  },
+  {
+   "id": "bvh_builder",
+   "tab": "advanced",
+   "group": "advanced",
+   "label": "Ray tracing (real lighting)",
+   "help": "Real ray tracing: correct lighting, about 40 ms more per frame, not verified stable. Same switch as Indirect lighting = Ray tracing. Use only to look at the image, not to play.",
+   "kind": "choice",
+   "name": "VICTORY_BVH_BUILDER",
+   "default": "",
+   "values": [
+    {
+     "value": "",
+     "label": "Off (default)"
+    },
+    {
+     "value": "1",
+     "label": "On"
+    }
+   ],
+   "effect": "quality",
+   "risk": "experimental",
+   "level": "advanced",
+   "requires": "",
+   "shader_cache": false
+  },
+  {
+   "id": "relay",
+   "tab": "advanced",
+   "group": "advanced",
+   "label": "Relay (speed, triangles)",
+   "help": "Relay level for triangle work (2 default). The fork author measured 420-450 ms down to 240-350 ms per frame with the newer switches including Relay 2 (other PC; not measured separately here). 0 turns it off. Keep 2.",
+   "kind": "choice",
+   "name": "VICTORY_RELAY",
+   "default": "2",
+   "values": [
+    {
+     "value": "2",
+     "label": "2 (approved default)"
+    },
+    {
+     "value": "1",
+     "label": "1 (lighter)"
+    },
+    {
+     "value": "0",
+     "label": "0 - off"
+    }
+   ],
+   "effect": "fps",
+   "risk": "safe",
+   "level": "advanced",
+   "requires": "",
+   "shader_cache": false
+  },
+  {
+   "id": "relay_copy",
+   "tab": "advanced",
+   "group": "advanced",
+   "label": "Relay copy queue",
+   "help": "Uses the copy queue for relay work, so copies run beside rendering. Possible FPS gain; not measured separately. On by default. Turn off if you see graphics glitches.",
+   "kind": "toggle",
+   "name": "VICTORY_RELAY_COPY",
+   "default": "1",
+   "values": [
+    {
+     "value": "0",
+     "label": "Off"
+    },
+    {
+     "value": "1",
+     "label": "On (default)"
+    }
+   ],
+   "effect": "fps",
+   "risk": "safe",
+   "level": "advanced",
+   "requires": "",
+   "shader_cache": false
+  },
+  {
+   "id": "wide_back",
+   "tab": "advanced",
+   "group": "advanced",
+   "label": "Wide copy back",
+   "help": "Wider copy-back of GPU results to the CPU. Part of the switch set the fork author measured (420-450 down to 240-350 ms per frame); not measured separately here. On by default. Turn off only for tests.",
+   "kind": "toggle",
+   "name": "VICTORY_WIDE_BACK",
+   "default": "1",
+   "values": [
+    {
+     "value": "0",
+     "label": "Off"
+    },
+    {
+     "value": "1",
+     "label": "On (default)"
+    }
+   ],
+   "effect": "fps",
+   "risk": "safe",
+   "level": "advanced",
+   "requires": "",
+   "shader_cache": false
+  },
+  {
+   "id": "card_steps",
+   "tab": "advanced",
+   "group": "res",
+   "label": "Card steps",
+   "help": "How many steps of card-side work are used (2 default). Affects how copy work is split between card and CPU. Not measured separately. Keep 2; 0 turns it off.",
+   "kind": "choice",
+   "name": "VICTORY_CARD_STEPS",
+   "default": "2",
+   "values": [
+    {
+     "value": "2",
+     "label": "2 (approved default)"
+    },
+    {
+     "value": "1",
+     "label": "1"
+    },
+    {
+     "value": "0",
+     "label": "0 - off"
+    }
+   ],
+   "effect": "fps",
+   "risk": "safe",
+   "level": "advanced",
+   "requires": "",
+   "shader_cache": false
+  },
+  {
+   "id": "ambient_stand_in",
+   "tab": "advanced",
+   "group": "light",
+   "label": "Ambient stand-in",
+   "help": "Strength of the ambient stand-in used when Indirect lighting is not Flat (Flat overrides it). Image only: no FPS effect expected, not measured. 0.8 is the default; lower is darker, 1 brighter. Matters only if you use Normal indirect lighting.",
+   "kind": "choice",
+   "name": "VICTORY_AMBIENT",
+   "default": "0.8",
+   "values": [
+    {
+     "value": "0",
+     "label": "Off (no stand-in)"
+    },
+    {
+     "value": "0.5",
+     "label": "0.5 (darker)"
+    },
+    {
+     "value": "0.8",
+     "label": "0.8 (default)"
+    },
+    {
+     "value": "1",
+     "label": "1.0 (brighter)"
+    }
+   ],
+   "effect": "quality",
+   "risk": "safe",
+   "level": "advanced",
+   "requires": "",
+   "shader_cache": false
+  },
+  {
+   "id": "thin",
+   "tab": "advanced",
+   "group": "advanced",
+   "label": "Thin",
+   "help": "Thin-work mode: translates command lists on helper threads. On by default. Gain: part of the approved CPU setup; not measured separately. Risk: turning it off changes how video cutscenes copy frames (fork notes say THIN=1 needs a video flush fix). Keep On.",
+   "kind": "toggle",
+   "name": "VICTORY_THIN",
+   "default": "1",
+   "values": [
+    {
+     "value": "0",
+     "label": "Off"
+    },
+    {
+     "value": "1",
+     "label": "On (default)"
+    }
+   ],
+   "effect": "cpu",
+   "risk": "safe",
+   "level": "advanced",
+   "requires": "",
+   "shader_cache": false
+  },
+  {
+   "id": "join_parts",
+   "tab": "advanced",
+   "group": "advanced",
+   "label": "Join parts",
+   "help": "Number of parts a join is split into across threads. 8 is the default (our setup is more aggressive than the fork's 1). More parts spread work but add overhead. Not measured separately. Change only for testing.",
+   "kind": "choice",
+   "name": "VICTORY_JOIN_PARTS",
+   "default": "8",
+   "values": [
+    {
+     "value": "1",
+     "label": "1 part"
+    },
+    {
+     "value": "4",
+     "label": "4 parts"
+    },
+    {
+     "value": "8",
+     "label": "8 parts (default)"
+    },
+    {
+     "value": "16",
+     "label": "16 parts"
+    }
+   ],
+   "effect": "cpu",
+   "risk": "safe",
+   "level": "advanced",
+   "requires": "",
+   "shader_cache": false
+  },
+  {
+   "id": "join_copies",
+   "tab": "advanced",
+   "group": "advanced",
+   "label": "Join copies",
+   "help": "Also joins the copy work across threads (emulator internal). On by default; effect not measured separately. Turn off only for testing.",
+   "kind": "toggle",
+   "name": "VICTORY_JOIN_COPIES",
+   "default": "1",
+   "values": [
+    {
+     "value": "0",
+     "label": "Off"
+    },
+    {
+     "value": "1",
+     "label": "On (default)"
+    }
+   ],
+   "effect": "cpu",
+   "risk": "safe",
+   "level": "advanced",
+   "requires": "",
+   "shader_cache": false
+  },
+  {
+   "id": "upload_ahead",
+   "tab": "advanced",
+   "group": "advanced",
+   "label": "Upload ahead",
+   "help": "Uploads data ahead of when it is used so the game waits less. On by default; effect not measured separately. Turn off only for testing.",
+   "kind": "toggle",
+   "name": "VICTORY_UPLOAD_AHEAD",
+   "default": "1",
+   "values": [
+    {
+     "value": "0",
+     "label": "Off"
+    },
+    {
+     "value": "1",
+     "label": "On (default)"
+    }
+   ],
+   "effect": "fps",
+   "risk": "safe",
+   "level": "advanced",
+   "requires": "",
+   "shader_cache": false
+  },
+  {
+   "id": "indirect_window",
+   "tab": "advanced",
+   "group": "advanced",
+   "label": "Indirect window",
+   "help": "Indirect draw windowing (emulator internal). On by default; effect not measured separately. Turn off if you see missing or doubled objects.",
+   "kind": "toggle",
+   "name": "VICTORY_INDIRECT_WINDOW",
+   "default": "1",
+   "values": [
+    {
+     "value": "0",
+     "label": "Off"
+    },
+    {
+     "value": "1",
+     "label": "On (default)"
+    }
+   ],
+   "effect": "fps",
+   "risk": "safe",
+   "level": "advanced",
+   "requires": "",
+   "shader_cache": false
+  },
+  {
+   "id": "indirect_batch",
+   "tab": "advanced",
+   "group": "advanced",
+   "label": "Indirect batch",
+   "help": "Indirect draw batch level (2 default): how many indirect draws are batched together. Higher = fewer calls but bigger batches. Not measured separately. 0 turns it off.",
+   "kind": "choice",
+   "name": "VICTORY_INDIRECT_BATCH",
+   "default": "2",
+   "values": [
+    {
+     "value": "2",
+     "label": "2 (approved default)"
+    },
+    {
+     "value": "1",
+     "label": "1"
+    },
+    {
+     "value": "0",
+     "label": "0 - off"
+    }
+   ],
+   "effect": "fps",
+   "risk": "safe",
+   "level": "advanced",
+   "requires": "",
+   "shader_cache": false
+  },
+  {
+   "id": "card_rehash_runs",
+   "tab": "advanced",
+   "group": "advanced",
+   "label": "Card rehash runs",
+   "help": "Rehash runs on the card (emulator internal). Part of the approved setup, on by default; effect not measured separately. Turn off only for testing.",
+   "kind": "toggle",
+   "name": "VICTORY_CARD_REHASH_RUNS",
+   "default": "1",
+   "values": [
+    {
+     "value": "0",
+     "label": "Off"
+    },
+    {
+     "value": "1",
+     "label": "On (default)"
+    }
+   ],
+   "effect": "cpu",
+   "risk": "safe",
+   "level": "advanced",
+   "requires": "",
+   "shader_cache": false
+  },
+  {
+   "id": "map_threads",
+   "tab": "advanced",
+   "group": "advanced",
+   "label": "Map threads",
+   "help": "Maps game memory on helper threads (emulator internal). On by default; effect not measured separately. Turn off only for testing.",
+   "kind": "toggle",
+   "name": "VICTORY_MAP_THREADS",
+   "default": "1",
+   "values": [
+    {
+     "value": "0",
+     "label": "Off"
+    },
+    {
+     "value": "1",
+     "label": "On (default)"
+    }
+   ],
+   "effect": "cpu",
+   "risk": "safe",
+   "level": "advanced",
+   "requires": "",
+   "shader_cache": false
+  },
+  {
+   "id": "show_after",
+   "tab": "advanced",
+   "group": "advanced",
+   "label": "Show after",
+   "help": "A texture slot shows a new texture only after its upload has run. This ended a GPU device loss that happened about every 15 minutes. Image stability. Keep On.",
+   "kind": "toggle",
+   "name": "VICTORY_SHOW_AFTER",
+   "default": "1",
+   "values": [
+    {
+     "value": "0",
+     "label": "Off"
+    },
+    {
+     "value": "1",
+     "label": "On (default)"
+    }
+   ],
+   "effect": "stability",
+   "risk": "safe",
+   "level": "advanced",
+   "requires": "",
+   "shader_cache": false
+  },
+  {
+   "id": "sync_fine",
+   "tab": "advanced",
+   "group": "advanced",
+   "label": "Sync fine (heap records)",
+   "help": "Finer heap record sync: it syncs smaller pieces. Possible CPU saving; not measured. Experimental, off by default. Turn on alone and off if the image breaks.",
+   "kind": "choice",
+   "name": "VICTORY_SYNC_FINE",
+   "default": "",
+   "values": [
+    {
+     "value": "",
+     "label": "Off (default)"
+    },
+    {
+     "value": "1",
+     "label": "On"
+    }
+   ],
+   "effect": "cpu",
+   "risk": "experimental",
+   "level": "advanced",
+   "requires": "",
+   "shader_cache": false
+  },
+  {
+   "id": "front_plan",
+   "tab": "advanced",
+   "group": "advanced",
+   "label": "Front plan aside",
+   "help": "Moves the front-plan work to a helper thread. On a saturated 6-core CPU this only moves work and does not reduce total CPU; not measured. Experimental, off by default.",
+   "kind": "choice",
+   "name": "VICTORY_FRONT_PLAN",
+   "default": "",
+   "values": [
+    {
+     "value": "",
+     "label": "Off (default)"
+    },
+    {
+     "value": "1",
+     "label": "On"
+    }
+   ],
+   "effect": "cpu",
+   "risk": "experimental",
+   "level": "advanced",
+   "requires": "",
+   "shader_cache": false
+  },
+  {
+   "id": "dred",
+   "tab": "advanced",
+   "group": "advanced",
+   "label": "Crash breadcrumbs",
+   "help": "GPU crash breadcrumbs: when the GPU fails, the log shows which command and allocation were running. Light is cheap. Only for finding crashes; no FPS gain. Leave Off for playing.",
+   "kind": "choice",
+   "name": "VICTORY_D3D12_DRED",
+   "default": "",
+   "values": [
+    {
+     "value": "",
+     "label": "Off (default)"
+    },
+    {
+     "value": "light",
+     "label": "Light (cheap breadcrumbs)"
+    }
+   ],
+   "effect": "stability",
+   "risk": "safe",
+   "level": "advanced",
+   "requires": "",
+   "shader_cache": false
+  }
+ ]
+}

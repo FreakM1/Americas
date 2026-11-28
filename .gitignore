@@ -1,0 +1,154 @@
+# ---------------------------------------------------------------------------
+# RULE #1: nothing from the game (or any other proprietary source) is ever
+# committed.
+# Everything is built from files the user supplies at runtime.
+# This file is the first line of defence; `cargo xtask policy` (also run by
+# the pre-commit hook in .githooks/) is the second and is authoritative.
+# See docs/asset-policy.md.
+# ---------------------------------------------------------------------------
+
+# Build output
+/target/
+/tests/fixtures/*/target/
+
+# Local configuration (contains paths to YOUR files)
+/victory.toml
+
+# Places people tend to drop data into. Keep data outside the repo instead.
+/game/
+/games/
+/assets/
+/data/
+/dump/
+/dumps/
+/extracted/
+/cache/
+/out/
+
+# Executables, libraries, symbols
+*.exe
+*.dll
+*.pdb
+*.lib
+*.sys
+*.obj
+*.exp
+*.ilk
+
+# Console packages and containers
+*.xvd
+*.xvc
+*.msixvc
+*.xsp
+*.cab
+*.msi
+
+# Typical game data (non-exhaustive on purpose; the policy check is an allowlist)
+*.bin
+# The one exception (docs/asset-policy.md): the BCPack format's constant tables.
+!/crates/victory-formats/src/bcpack-tables.bin
+*.dat
+*.pak
+*.rpf
+*.dds
+*.ktx
+*.ktx2
+*.dxbc
+*.dxil
+*.cso
+*.spv
+*.wav
+*.xma
+*.ogg
+*.opus
+*.mp3
+*.mp4
+*.bik
+*.bk2
+*.awc
+*.zip
+*.7z
+*.rar
+
+# Editor / OS noise
+.vs/
+.idea/
+*.swp
+Thumbs.db
+.DS_Store
+
+# ===========================================================================
+# Freakshow publication rules (added when preparing the public repository)
+# ===========================================================================
+
+# --- 1. GAME DATA: never published (see docs/asset-policy.md) --------------
+# The game dump (executable, archives, dump metadata) is NOT part of this
+# project. Users supply their own copy of the game.
+/game_scarlett_master*
+*.rpf
+*.ttpf
+*.xvd
+*.xvc
+*.msixvc
+*.sqlite
+/game_scarlett_master_files.xml
+/game_scarlett_master_meta.xml
+/game_scarlett_master_reviews.xml
+# Art that may derive from the game (launcher map/background): obtain locally.
+/launcher/assets/
+
+# --- 2. Third-party code without a known licence ---------------------------
+# iconicpink-blue mod tools. Download them separately into pc-buttons/mod/
+# (see README-FREAKSHOW.md).
+/pc-buttons/mod/
+# Generated from the user's own game files
+/pc-buttons/out/
+/pc-buttons/mirror/
+
+# --- 3. Build output of every flavour --------------------------------------
+/target*/
+target/
+/logs/
+
+# --- 4. Personal / generated configuration ---------------------------------
+/config/launcher-state.ini
+/config/launcher-env.cmd
+/config/*
+!/config/input.default.ini
+/launcher/launcher-dev/
+/launcher/options.local.json
+*.lnk
+/input.ini
+/mouse*.ini
+/mouse_stick.py
+
+# --- 5. Backups, old binaries, scratch -------------------------------------
+*.bak
+*.orig
+*.rej
+*.tmp
+*.log
+/Cargo.toml.bak
+/VIctory-*/
+/codec-d*/
+/victory-3d-rtx-pareto-residency.exe*
+/bin/*
+# The single runtime binary built from this source (play build). It is the
+# one allowed executable; see the exception in xtask/src/policy.rs.
+# (bin/freak-play.exe is NOT committed: it embeds the build machine user path in panic
+# strings. Rebuild with RUSTFLAGS="--remap-path-prefix=%USERPROFILE%=~" and publish it as a release asset.)
+# Nvidia Streamline DLLs: redistribution depends on the SDK licence; not shipped.
+/bin/streamline/
+
+# --- 6. Non-text helpers outside the asset-policy allowlist ----------------
+/Simulador-Mouse-3D.html
+/tools/Simulador-Mouse-3D.html
+*.ico
+*.png
+*.jpg
+*.jpeg
+*.html
+*.py
+*.sha256
+*.sqlite
+/.claude/

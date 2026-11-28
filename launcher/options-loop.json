@@ -1,0 +1,134 @@
+{
+ "version": 1,
+ "note": "Options from the CPU-loop agent. Same schema as options.json plus 'hardware' and 'suggested_group'. Not merged into options.json.",
+ "options": [
+  {
+   "id": "copy_beside",
+   "tab": "performance",
+   "group": "cpu",
+   "suggested_group": "cpu",
+   "hardware": "any CPU",
+   "label": "Title copies beside the guards",
+   "help": "Does the game's memcpy into guarded memory beside the write guard, avoiding about a third of the roughly 590 guarded write faults per frame. Possible CPU saving; unmeasured. Medium risk: image corruption if wrong. Turn on alone for one run; off if the image corrupts.",
+   "kind": "toggle",
+   "name": "VICTORY_COPY_BESIDE",
+   "default": "0",
+   "values": [
+    {
+     "value": "0",
+     "label": "Off (default)"
+    },
+    {
+     "value": "1",
+     "label": "On (experimental)"
+    }
+   ],
+   "presets": {
+    "performance": "0",
+    "balanced": "0",
+    "quality": "0"
+   },
+   "effect": "cpu",
+   "risk": "experimental",
+   "level": "advanced",
+   "requires": "",
+   "shader_cache": false
+  },
+  {
+   "id": "store_beside",
+   "tab": "performance",
+   "group": "cpu",
+   "suggested_group": "cpu",
+   "hardware": "any CPU",
+   "label": "Title stores beside the guards",
+   "help": "Does loose stores (flags, refcounts) beside the write guard. Possible CPU saving; unmeasured. Medium risk. Test after 'Title copies beside the guards'; off if anything glitches.",
+   "kind": "toggle",
+   "name": "VICTORY_STORE_BESIDE",
+   "default": "0",
+   "values": [
+    {
+     "value": "0",
+     "label": "Off (default)"
+    },
+    {
+     "value": "1",
+     "label": "On (experimental)"
+    }
+   ],
+   "presets": {
+    "performance": "0",
+    "balanced": "0",
+    "quality": "0"
+   },
+   "effect": "cpu",
+   "risk": "experimental",
+   "level": "advanced",
+   "requires": "",
+   "shader_cache": false
+  },
+  {
+   "id": "inplace",
+   "tab": "performance",
+   "group": "cpu",
+   "suggested_group": "cpu",
+   "hardware": "any CPU, needs RAM",
+   "label": "In-place title memory (level 1)",
+   "help": "The card reads the game's private memory in place instead of copying it (level 1 only; level 2 clashes with Late wait). Could remove part of the 36.5 ms / 43 MB copy cost, but never seen working here. Locks up to 4 GB of RAM; may fail with error 87 if the game frees that memory.",
+   "kind": "toggle",
+   "name": "VICTORY_INPLACE",
+   "default": "0",
+   "values": [
+    {
+     "value": "0",
+     "label": "Off (default)"
+    },
+    {
+     "value": "1",
+     "label": "On (experimental, locks up to 4 GB RAM)"
+    }
+   ],
+   "presets": {
+    "performance": "0",
+    "balanced": "0",
+    "quality": "0"
+   },
+   "effect": "cpu",
+   "risk": "experimental",
+   "level": "advanced",
+   "requires": "",
+   "shader_cache": false
+  },
+  {
+   "id": "write_sites",
+   "tab": "performance",
+   "group": "cpu",
+   "suggested_group": "cpu",
+   "hardware": "any CPU",
+   "label": "Learn write sites",
+   "help": "Medium risk, off. The first run learns which game instructions only rewrite what is already there; the next run patches those instruction bytes in the game's executable image so they look first. Uses %LOCALAPPDATA%\\VIctory\\write_sites.txt. Possible CPU saving (about a fifth of write faults per frame); unmeasured.",
+   "kind": "choice",
+   "name": "VICTORY_WRITE_SITES",
+   "default": "",
+   "values": [
+    {
+     "value": "",
+     "label": "Off (default)"
+    },
+    {
+     "value": "%LOCALAPPDATA%\\VIctory\\write_sites.txt",
+     "label": "On (learn first run, use after)"
+    }
+   ],
+   "presets": {
+    "performance": "",
+    "balanced": "",
+    "quality": ""
+   },
+   "effect": "cpu",
+   "risk": "experimental",
+   "level": "advanced",
+   "requires": "",
+   "shader_cache": false
+  }
+ ]
+}
