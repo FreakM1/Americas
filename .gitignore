@@ -158,3 +158,6 @@ target/
 
 # Our backups and test captures (personal, not source)
 /backups/
+
+# Built locally by Install-Freakshow.ps1 from tools/Play-Freak.cs (no binaries in the repository)
+/Play-Freak.exe

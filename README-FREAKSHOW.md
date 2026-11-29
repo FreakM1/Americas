@@ -126,3 +126,11 @@ The PC icon tools in `iconicpink-blue\` (or `pc-buttons\mod\`) are **third-party
   if you want the optional PC button icons.
 - The launcher artwork (`launcher\assets\`) is not included either; the launcher works without it.
 - Licence: GPL-3.0-or-later (`LICENSE`).
+
+## Install (desktop shortcut)
+
+1. Put this whole `freakshow` folder INSIDE your own complete game folder, next to `game_scarlett_master.exe`.
+   Freakshow contains no game file; you need your own copy of the game.
+2. Double-click `Install-Freakshow.cmd`. It builds `Play-Freak.exe` from `tools\Play-Freak.cs` (with the C# compiler
+   that ships with Windows), copies it next to the game files and creates the "GTA 6" shortcut on your desktop.
+3. Open "GTA 6". `Install-Freakshow.cmd -Uninstall` removes the shortcut and the built exe (the game is never touched).
