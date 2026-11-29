@@ -1,0 +1,106 @@
+{
+ "version": 1,
+ "note": "Options of loop 9a (docs/notes-loop9a.md): the lock and the ring walk of the dynamic descriptor slots, which the translating threads waited on in the open world. Same schema as options-loop6.json. Defaults off. The launcher must load this file. All need the rebuilt freak-play.exe (loop 9a code). None changes the shader cache.",
+ "options": [
+  {
+   "id": "slot_log",
+   "tab": "performance",
+   "group": "cpu",
+   "suggested_group": "cpu",
+   "hardware": "any",
+   "label": "Log dynamic descriptor slot asks per frame",
+   "help": "What it does: counts, per frame, the asks of the host descriptor heap for table slots, the time spent waiting for its lock, the time spent holding it, the asks that found no run and the free slots seen; one line 'DYNAMIC SLOTS' on target victory_gpu::loop2. Gain: none by itself; tells whether the lock wait or the walk is what costs (the old 'dynamic slots ... ms searching' line adds both). Risk: none (two clock reads per ask). Needs the rebuilt freak-play.exe (loop 9a code). Not measured.",
+   "kind": "toggle",
+   "name": "VICTORY_SLOT_LOG",
+   "default": "",
+   "values": [
+    {
+     "value": "",
+     "label": "Off (default)"
+    },
+    {
+     "value": "1",
+     "label": "On"
+    }
+   ],
+   "presets": {
+    "low": "",
+    "medium": "",
+    "high": ""
+   },
+   "effect": "fps",
+   "risk": "safe",
+   "level": "advanced",
+   "requires": "",
+   "shader_cache": false
+  },
+  {
+   "id": "slot_scan",
+   "tab": "performance",
+   "group": "cpu",
+   "suggested_group": "cpu",
+   "hardware": "any",
+   "label": "Faster search for free descriptor slots",
+   "help": "What it does: the search for a run of free descriptor slots (one per table the game binds, 26,000 to 29,000 a frame in the open world, under one lock of the heap) compares 32 flags at a time instead of one; same answer, tested against the old walk on random heaps. Gain: the walk over 262,144 to 524,288 flags takes about a tenth of the time, so the translating threads wait less for each other; expected to shorten the frame in the open world, not measured. Risk: low (same result, unit tested). Needs the rebuilt freak-play.exe (loop 9a code).",
+   "kind": "toggle",
+   "name": "VICTORY_SLOT_SCAN",
+   "default": "",
+   "values": [
+    {
+     "value": "",
+     "label": "Off (default)"
+    },
+    {
+     "value": "1",
+     "label": "On"
+    }
+   ],
+   "presets": {
+    "low": "",
+    "medium": "",
+    "high": ""
+   },
+   "effect": "fps",
+   "risk": "safe",
+   "level": "advanced",
+   "requires": "",
+   "shader_cache": false
+  },
+  {
+   "id": "slot_arena",
+   "tab": "performance",
+   "group": "cpu",
+   "suggested_group": "cpu",
+   "hardware": "any",
+   "label": "Each list takes descriptor slots in blocks",
+   "help": "What it does: a list cuts its tables' descriptor slots from a block of its own instead of asking the heap (lock and ring walk) for every table. The first block has this many slots (1 = 64), each next block twice as big up to 1024; blocks are given back with the list's other slots. A table over half a block, or a heap that refuses a block, goes the old way. Gain: about 30 times fewer asks of the heap per list; expected to remove most of the contention that keeps the translating threads (and the card) waiting; not measured. Risk: low-medium: slots left over at the end of a list stay held until it runs (counted in the log line; the doubling keeps it under half of what the list uses), which can make the slot ring fuller. Use with VICTORY_SLOT_SCAN. Needs the rebuilt freak-play.exe (loop 9a code).",
+   "kind": "choice",
+   "name": "VICTORY_SLOT_ARENA",
+   "default": "",
+   "values": [
+    {
+     "value": "",
+     "label": "Off (default)"
+    },
+    {
+     "value": "1",
+     "label": "1: blocks from 64 slots"
+    },
+    {
+     "value": "256",
+     "label": "256: blocks from 256 slots"
+    }
+   ],
+   "presets": {
+    "low": "",
+    "medium": "",
+    "high": ""
+   },
+   "effect": "fps",
+   "risk": "experimental",
+   "level": "advanced",
+   "requires": "",
+   "shader_cache": false
+  }
+ ]
+}

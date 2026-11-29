@@ -2011,6 +2011,10 @@ fn null_sampler(at: D3D12_CPU_DESCRIPTOR_HANDLE) {
 /// at a time (a fragmented heap was walked slot by slot, 19,000 times a
 /// frame, with the heap's lock held).
 fn first_free_run(taken: &[bool], cursor: usize, end: usize, second_end: usize, n: usize) -> Option<usize> {
+    if crate::loop9a::scan_fast() {
+        // (`VICTORY_SLOT_SCAN=1`, loop 9a: the same walk, 32 flags at a time.)
+        return crate::loop9a::first_free_run(taken, cursor, end, second_end, n);
+    }
     for (low, high) in [(cursor, end), (0, second_end)] {
         let mut at = low;
         while at < high {
@@ -2039,7 +2043,9 @@ impl HostHeap {
         let started = std::time::Instant::now();
         #[cfg(feature = "diagnostics")]
         crate::copystat::add(crate::copystat::C::DynamicAsked, 1);
+        let asked_at = crate::loop9a::log_on().then(std::time::Instant::now);
         let mut guard = self.next.lock().unwrap_or_else(|e| e.into_inner());
+        let locked_at = asked_at.map(|_| std::time::Instant::now());
         let (next, taken) = &mut *guard;
         let enough = self.free.load(std::sync::atomic::Ordering::Relaxed) >= n
             && n < self.too_long.load(std::sync::atomic::Ordering::Relaxed);
@@ -2050,6 +2056,11 @@ impl HostHeap {
         let end = self.dynamic as usize;
         let second_end = cursor.saturating_add(n.saturating_sub(1)).min(end);
         let found = if enough { first_free_run(taken, cursor, end, second_end, n) } else { None };
+        if let (Some(asked), Some(locked)) = (asked_at, locked_at) {
+            // (`VICTORY_SLOT_LOG`, loop 9a.)
+            let free = self.free.load(std::sync::atomic::Ordering::Relaxed);
+            crate::loop9a::asked(locked.duration_since(asked), locked.elapsed(), found.is_some(), n as u32, free);
+        }
         let Some(first) = found else {
             if enough {
                 self.too_long.fetch_min(n as u32, std::sync::atomic::Ordering::Relaxed);
