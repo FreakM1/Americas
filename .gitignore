@@ -165,3 +165,6 @@ target/
 # Shareable exe built by tools/Build-Release.cmd (uploaded as a GitHub Release file, never committed)
 /release/
 /target-release/
+
+# Working notes written during development (kept locally, not published)
+/docs-*.md

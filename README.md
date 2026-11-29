@@ -166,7 +166,6 @@ Most of the time goes to translating the console’s GPU command lists on the CP
 | `bin/freak-play.exe` | the emulator (built from this source) |
 | `crates/`, `apps/` | the Rust source |
 | `tools/` | installer, hardware detector, build scripts |
-| `docs-*.md` | measurement notes and porting notes |
 
 Developers: `tools/Build-Native.cmd` builds an exe tuned for your CPU; `tools/Build-Release.cmd` builds the generic one that ships here.
 
@@ -181,7 +180,7 @@ Developers: `tools/Build-Native.cmd` builds an exe tuned for your CPU; `tools/Bu
 
 - [VIctory](https://github.com/Marvisak/VIctory) by Marvisak, the base compatibility layer.
 - The F1 menu is ported from [trustno1-coder/VIctory-NVIDIA](https://github.com/trustno1-coder/VIctory-NVIDIA) (GPL-3.0-or-later).
-- Several CPU/renderer ideas come from community forks (Belobug-AMD, victory-nvidia-8gb, victory-sley-fork, kelvaroq). See the `docs-*.md` notes.
+- Several CPU/renderer ideas come from community forks (Belobug-AMD, victory-nvidia-8gb, victory-sley-fork, kelvaroq).
 - The original upstream README of this fork is kept in [docs/UPSTREAM-README.md](docs/UPSTREAM-README.md).
 
 ---
