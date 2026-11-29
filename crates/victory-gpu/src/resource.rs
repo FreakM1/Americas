@@ -1492,7 +1492,7 @@ fn alias_find(this: This, hold: bool) -> Option<This> {
         return None;
     }
     // Under the table's lock: a texture leaves it before it is freed.
-    let targets = TARGETS_AT.lock().unwrap_or_else(|e| e.into_inner());
+    let targets = crate::loop9c::lock(crate::loop9c::Lock::Targets, &TARGETS_AT);
     let other = *targets.get(&(r.data() as u64))? as This;
     if hold && !crate::object::add_ref_alive(other) {
         return None;
@@ -1596,7 +1596,7 @@ fn hosted_with<R>(this: This, make: bool, f: impl FnOnce(&Made) -> R) -> Option<
     if r.desc.dimension == BUFFER {
         return None;
     }
-    let mut made = r.host.made.lock().unwrap_or_else(|e| e.into_inner());
+    let mut made = crate::loop9c::lock(crate::loop9c::Lock::ResourceMade, &r.host.made);
     if made.is_none() {
         if !make || r.host.refused.load(Relaxed) {
             return None;
@@ -3162,7 +3162,21 @@ pub(crate) fn texture_at(address: u64, desc: &[u32; 14]) -> Option<This> {
         key[13] = 0;
     }
     let desc = &key;
-    let mut map = PLACED_TEXTURES.lock().unwrap_or_else(|e| e.into_inner());
+    // `VICTORY_PLACED_CACHE=1`: a texture found here is the thread's to keep (the table only
+    // grows: an entry is kept for the run), so the lock is for the first ask of each by a thread.
+    // (With the filler count on, every ask goes the old way.)
+    let cached = crate::loop9c::placed_cache() && !(raw != key && filler_stats());
+    thread_local! {
+        static OWN: std::cell::RefCell<crate::loop9c::Placed> = std::cell::RefCell::new(Default::default());
+    }
+    if cached {
+        let known = OWN.with(|o| o.borrow().get(&(address, *desc)).copied());
+        crate::loop9c::placed_cache_result(known.is_some());
+        if let Some(r) = known {
+            return Some(r as This);
+        }
+    }
+    let mut map = crate::loop9c::lock(crate::loop9c::Lock::Placed, &PLACED_TEXTURES);
     // How many resources the filler alone would have added (a count for
     // the log: `placed_filler_twins`).
     if raw != key && filler_stats() {
@@ -3180,6 +3194,9 @@ pub(crate) fn texture_at(address: u64, desc: &[u32; 14]) -> Option<This> {
         }
     }
     if let Some(&r) = map.get(&(address, *desc)) {
+        if cached {
+            OWN.with(|o| o.borrow_mut().insert((address, *desc), r));
+        }
         return Some(r as This);
     }
     // SAFETY: 56 bytes in the description's layout.

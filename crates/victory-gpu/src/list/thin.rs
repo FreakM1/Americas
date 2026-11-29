@@ -135,16 +135,20 @@ impl Front {
         if self.words.is_empty() {
             return;
         }
-        let fresh = held(&WORDS).pop().unwrap_or_else(|| Vec::with_capacity(CHUNK + 256));
+        let fresh = crate::loop9c::lock(crate::loop9c::Lock::Words, &WORDS)
+            .pop()
+            .unwrap_or_else(|| Vec::with_capacity(CHUNK + 256));
         let words = std::mem::replace(&mut self.words, fresh);
         CHUNKS.fetch_add(1, Relaxed);
         let schedule = {
-            let mut inner = held(&recording.inner);
+            let mut inner = crate::loop9c::lock(crate::loop9c::Lock::Inner, &recording.inner);
             inner.chunks.push_back(words);
             !std::mem::replace(&mut inner.scheduled, true)
         };
         if schedule {
-            held(&READY).push_back(recording.clone());
+            // (`VICTORY_LOCK_LOG`: when it was handed over, for the delay before a thread takes it.)
+            recording.queued_at.store(crate::loop9c::queued_now(), Relaxed);
+            crate::loop9c::lock(crate::loop9c::Lock::Ready, &READY).push_back(recording.clone());
             WORK.notify_one();
         }
     }
@@ -190,6 +194,8 @@ pub(crate) struct Recording {
     abandoned: AtomicBool,
     /// When the title closed the list (`crate::loop2::now_us`; 0: not yet).
     closed_at: AtomicU64,
+    /// When it was put among [`READY`] (`VICTORY_LOCK_LOG`; 0: not noted).
+    queued_at: AtomicU64,
     /// The last call translated asked for a wait for every earlier shader
     /// write, and only calls of a state came since (`VICTORY_UAV_DEDUP`).
     uav_open: AtomicBool,
@@ -219,6 +225,7 @@ impl Recording {
             moved: Condvar::new(),
             abandoned: AtomicBool::new(false),
             closed_at: AtomicU64::new(0),
+            queued_at: AtomicU64::new(0),
             uav_open: AtomicBool::new(false),
             carry: Mutex::new(None),
         }
@@ -245,7 +252,7 @@ impl Recording {
     fn run(&self) {
         loop {
             let (chunk, back) = {
-                let mut inner = held(&self.inner);
+                let mut inner = crate::loop9c::lock(crate::loop9c::Lock::Inner, &self.inner);
                 let Some(chunk) = inner.chunks.pop_front() else {
                     inner.scheduled = false;
                     return;
@@ -259,7 +266,7 @@ impl Recording {
             let (calls, closed) = translate(back, &chunk, &self.uav_open, &self.carry, || self.abandoned.load(Acquire));
             STATS[0].fetch_add(calls, Relaxed);
             STATS[1].fetch_add(began.elapsed().as_micros() as u64, Relaxed);
-            let mut inner = held(&self.inner);
+            let mut inner = crate::loop9c::lock(crate::loop9c::Lock::Inner, &self.inner);
             inner.kept.push(chunk);
             if closed {
                 inner.closed = true;
@@ -327,8 +334,9 @@ fn start() {
                 // line and given back under it, so a thread that finds the line full and goes to
                 // sleep is woken by the one that leaves.
                 let gate = crate::loop6::gate();
+                let idle = crate::loop9c::begin();
                 let recording = {
-                    let mut ready = held(&READY);
+                    let mut ready = crate::loop9c::lock(crate::loop9c::Lock::Ready, &READY);
                     loop {
                         if !ready.is_empty() && gate.enter() {
                             break ready.pop_front().expect("not empty");
@@ -336,9 +344,13 @@ fn start() {
                         ready = WORK.wait(ready).unwrap_or_else(|e| e.into_inner());
                     }
                 };
+                crate::loop9c::end_idle(idle);
+                crate::loop9c::picked_up(recording.queued_at.load(Relaxed));
+                let busy = crate::loop9c::begin();
                 if std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| recording.run())).is_err() {
                     crate::host::fail(format_args!("a thread that translates lists panicked"));
                 }
+                crate::loop9c::end_busy(busy);
                 if gate.limited() {
                     gate.leave();
                     let ready = held(&READY);

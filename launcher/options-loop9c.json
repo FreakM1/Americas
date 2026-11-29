@@ -1,0 +1,174 @@
+{
+ "version": 1,
+ "note": "Options of loop 9c (docs/notes-loop9c.md): contention between the translating threads other than the descriptor slot ring (lock and wait counters, thread-local caches of shared lookups, a thread plan for six cores). Same schema as options-loop6.json. Defaults off. The launcher must load this file. All need the rebuilt freak-play.exe (loop 9c code). None changes the shader cache.",
+ "options": [
+  {
+   "id": "lock_log",
+   "tab": "performance",
+   "group": "cpu",
+   "suggested_group": "cpu",
+   "hardware": "any",
+   "label": "Log lock waits and translator idle time per frame",
+   "help": "What it does: counts, per frame, how often the translating threads take the shared locks they use at every call or draw (view table, buffer table, list state, line of lists, signatures, texture queue, placed textures, host copies), how often a lock was found taken and how long they then waited, the average time of an ask (sampled), and for the translating threads the time running, the processor cycles in it, the time waiting for work and the delay before a handed-over list is picked up. Lines 'LOCK WAITS', 'TRANSLATORS' and 'CACHES' on target victory_gpu::loop2. Gain: none by itself; it tells whether the threads wait for each other or are simply not on a processor. Risk: low (a few clock reads per ask, one in sixteen timed). Needs the rebuilt freak-play.exe (loop 9c code). Not measured.",
+   "kind": "toggle",
+   "name": "VICTORY_LOCK_LOG",
+   "default": "",
+   "values": [
+    {
+     "value": "",
+     "label": "Off (default)"
+    },
+    {
+     "value": "1",
+     "label": "On"
+    }
+   ],
+   "presets": {
+    "low": "",
+    "medium": "",
+    "high": ""
+   },
+   "effect": "fps",
+   "risk": "safe",
+   "level": "advanced",
+   "requires": "",
+   "shader_cache": false
+  },
+  {
+   "id": "view_cache",
+   "tab": "performance",
+   "group": "cpu",
+   "suggested_group": "cpu",
+   "hardware": "any",
+   "label": "Thread-local cache of descriptor views",
+   "help": "What it does: the lookup of the view a descriptor record names (made at every table entry by every translating thread and at every descriptor the title writes) takes one shared lock; each thread keeps its own answers and drops them all whenever an entry of the shared table is freed or reused. Same answer as the lock gives. The value is the number of entries per thread (1 = 2048). Gain: fewer takes of one shared lock line; unmeasured (the log line CACHES shows the hit rate). Risk: low-medium (new code, unit tested against the table through frees and reuse). Needs the rebuilt freak-play.exe (loop 9c code).",
+   "kind": "choice",
+   "name": "VICTORY_VIEW_CACHE",
+   "default": "",
+   "values": [
+    {
+     "value": "",
+     "label": "Off (default)"
+    },
+    {
+     "value": "1",
+     "label": "2048 entries"
+    },
+    {
+     "value": "8192",
+     "label": "8192 entries"
+    }
+   ],
+   "presets": {
+    "low": "",
+    "medium": "",
+    "high": ""
+   },
+   "effect": "fps",
+   "risk": "experimental",
+   "level": "advanced",
+   "requires": "",
+   "shader_cache": false
+  },
+  {
+   "id": "sig_cache",
+   "tab": "performance",
+   "group": "cpu",
+   "suggested_group": "cpu",
+   "hardware": "any",
+   "label": "Thread-local cache of indirect command signatures",
+   "help": "What it does: the host command signature of each indirect call (4,000 to 11,500 a frame in the open world) is looked up under one shared lock; with this each thread keeps the ones it was given (a signature once made is never replaced). Same signature as before. Gain: small; unmeasured. Risk: low. Needs the rebuilt freak-play.exe (loop 9c code).",
+   "kind": "toggle",
+   "name": "VICTORY_SIG_CACHE",
+   "default": "",
+   "values": [
+    {
+     "value": "",
+     "label": "Off (default)"
+    },
+    {
+     "value": "1",
+     "label": "On"
+    }
+   ],
+   "presets": {
+    "low": "",
+    "medium": "",
+    "high": ""
+   },
+   "effect": "fps",
+   "risk": "safe",
+   "level": "advanced",
+   "requires": "",
+   "shader_cache": false
+  },
+  {
+   "id": "placed_cache",
+   "tab": "performance",
+   "group": "cpu",
+   "suggested_group": "cpu",
+   "hardware": "any",
+   "label": "Thread-local cache of placed textures",
+   "help": "What it does: each texture a placed view shows is found by address and description in one table behind one global lock (a tree of 60-byte keys), at every such table entry of every draw on every translating thread. The table only grows (an entry is kept for the run), so each thread now keeps what it found and takes the lock once for each texture. Same texture as before. Gain: fewer takes of one global lock; unmeasured (the log line CACHES shows hits). Risk: low (inactive while the filler count is on). Needs the rebuilt freak-play.exe (loop 9c code).",
+   "kind": "toggle",
+   "name": "VICTORY_PLACED_CACHE",
+   "default": "",
+   "values": [
+    {
+     "value": "",
+     "label": "Off (default)"
+    },
+    {
+     "value": "1",
+     "label": "On"
+    }
+   ],
+   "presets": {
+    "low": "",
+    "medium": "",
+    "high": ""
+   },
+   "effect": "fps",
+   "risk": "safe",
+   "level": "advanced",
+   "requires": "",
+   "shader_cache": false
+  },
+  {
+   "id": "plan9c",
+   "tab": "performance",
+   "group": "cpu",
+   "suggested_group": "cpu",
+   "hardware": "any",
+   "label": "Thread plan for six cores",
+   "help": "What it does: 1 = priorities as one plan: the thread that sends submissions highest, the relay above normal, the late-wait thread below normal, and the translating threads above normal (the title's threads keep what the title sets); 2 = also half as many translators as logical processors (3 on six). VICTORY_THIN_THREADS and each VICTORY_*_PRIORITY still win when set. Gain: the translators are what a frame waits for in the open world and share six cores with the title's five busy threads; unmeasured, could also be neutral. Risk: medium (scheduling; the title may starve if translators run flat out above it). Needs the rebuilt freak-play.exe (loop 9c code).",
+   "kind": "choice",
+   "name": "VICTORY_PLAN9C",
+   "default": "",
+   "values": [
+    {
+     "value": "",
+     "label": "Off (default)"
+    },
+    {
+     "value": "1",
+     "label": "1: priorities"
+    },
+    {
+     "value": "2",
+     "label": "2: priorities and 3 translators"
+    }
+   ],
+   "presets": {
+    "low": "",
+    "medium": "",
+    "high": ""
+   },
+   "effect": "fps",
+   "risk": "experimental",
+   "level": "advanced",
+   "requires": "",
+   "shader_cache": false
+  }
+ ]
+}

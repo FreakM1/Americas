@@ -5367,7 +5367,7 @@ fn remember(address: u64, len: u64, changed: u64, shadow: &Arc<Shadow>) {
 }
 
 fn buffers_read() -> std::sync::RwLockReadGuard<'static, BTreeMap<(u64, usize), Entry>> {
-    BUFFERS.read().unwrap_or_else(|e| e.into_inner())
+    crate::loop9c::read(crate::loop9c::Lock::Buffers, &BUFFERS)
 }
 
 /// A title buffer exists at `start` (`len` bytes).

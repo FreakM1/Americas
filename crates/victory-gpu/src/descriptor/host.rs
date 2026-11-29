@@ -2993,7 +2993,7 @@ impl HostHeap {
         if old != now | TABLED_READ {
             stamp.store(now | TABLED_READ, Relaxed);
             if tabled_out() && self.queued.may(index) {
-                let mut textures = self.textures.lock().unwrap_or_else(|e| e.into_inner());
+                let mut textures = crate::loop9c::lock(crate::loop9c::Lock::Textures, &self.textures);
                 if textures.take_out(index) {
                     TABLED_WRITES[1].fetch_add(1, Relaxed);
                 }
@@ -3037,7 +3037,7 @@ impl HostHeap {
         if texture && !read_now && seen && self.queued.write_of(index).is_some_and(|w| w != 0) {
             return;
         }
-        let mut textures = self.textures.lock().unwrap_or_else(|e| e.into_inner());
+        let mut textures = crate::loop9c::lock(crate::loop9c::Lock::Textures, &self.textures);
         if texture && !read_now {
             let due = if lately && !seen {
                 TABLED_WRITES[0].fetch_add(1, std::sync::atomic::Ordering::Relaxed);

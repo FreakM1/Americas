@@ -1239,6 +1239,7 @@ impl Views {
         self.index.remove(&view);
         self.list[i as usize].1 = ((generation + 1) & GENERATIONS).max(1);
         self.free.push(i);
+        crate::loop9c::views_changed();
     }
 
     fn entry_made(&mut self, view: View) -> [u32; 2] {
@@ -1248,6 +1249,7 @@ impl Views {
                 let i = match self.free.pop() {
                     Some(i) => {
                         self.list[i as usize].0 = view.clone();
+                        crate::loop9c::views_changed();
                         i
                     }
                     None => {
@@ -1301,7 +1303,7 @@ fn words_for(view: View) -> [u32; 2] {
 }
 
 fn views_read() -> std::sync::RwLockReadGuard<'static, Views> {
-    VIEWS.read().unwrap_or_else(|e| e.into_inner())
+    crate::loop9c::read(crate::loop9c::Lock::Views, &VIEWS)
 }
 
 fn views_write() -> std::sync::RwLockWriteGuard<'static, Views> {
@@ -1494,6 +1496,7 @@ pub(crate) fn forget(resource: usize) {
         // The view's other resource (a counter) keeps a stale entry, which
         // `forget` of that resource skips.
         views.free.push(i);
+        crate::loop9c::views_changed();
     }
 }
 
@@ -1501,15 +1504,55 @@ pub(crate) fn forget(resource: usize) {
 /// whole, or the view of entry `i` if `generation` is still its own.
 fn view_at(i: u32, generation: u32) -> Option<View> {
     match generation >> KIND_SHIFT {
-        0 => {
-            let views = views_read();
-            let (view, current) = views.list.get(i as usize)?;
-            (*current == generation).then(|| view.clone())
-        }
+        0 => view_entry(i, generation),
         CONSTANT => Some(constant_of(i, generation)),
         PLACED => views_read().placed_of(i, generation),
         _ => None,
     }
+}
+
+/// The view of table entry `i` if `generation` is still its own: what the shared table says.
+fn view_entry_shared(i: u32, generation: u32) -> Option<View> {
+    let views = views_read();
+    let (view, current) = views.list.get(i as usize)?;
+    (*current == generation).then(|| view.clone())
+}
+
+thread_local! {
+    static VIEW_CACHE: std::cell::RefCell<crate::loop9c::Direct<View>> =
+        const { std::cell::RefCell::new(crate::loop9c::Direct::new()) };
+}
+
+/// [`view_entry_shared`], through the thread's own answers (`VICTORY_VIEW_CACHE`): one is good
+/// while the table's epoch is the one it was fetched in (it moves whenever an entry is freed or
+/// reused; entries added change no answer given before).
+fn view_entry(i: u32, generation: u32) -> Option<View> {
+    let ways = crate::loop9c::view_ways();
+    if ways == 0 {
+        return view_entry_shared(i, generation);
+    }
+    match VIEW_CACHE.try_with(|c| view_entry_in(&mut c.borrow_mut(), ways, i, generation)) {
+        Ok((view, hit)) => {
+            crate::loop9c::view_cache_result(hit);
+            view
+        }
+        Err(_) => view_entry_shared(i, generation),
+    }
+}
+
+/// [`view_entry`] with `cache` as the thread's own; and whether the answer came from it.
+fn view_entry_in(cache: &mut crate::loop9c::Direct<View>, ways: usize, i: u32, generation: u32) -> (Option<View>, bool) {
+    // The epoch before the table is read: an answer fetched after a change but stamped with the
+    // older epoch is dropped at the next look, not kept.
+    let epoch = crate::loop9c::views_epoch();
+    if let Some(hit) = cache.get(epoch, i, generation) {
+        return (Some(hit), true);
+    }
+    let view = view_entry_shared(i, generation);
+    if let Some(view) = &view {
+        cache.put(ways, epoch, i, generation, view.clone());
+    }
+    (view, false)
 }
 
 /// The words of the record at `handle`, if they are a view's.
@@ -2040,6 +2083,40 @@ mod tests {
         }
         assert_eq!(views.index.len(), 4 + 20);
         assert_eq!(views.ownerless.len(), 4, "no cap, nothing tracked");
+    }
+
+    /// The thread's own answers (`VICTORY_VIEW_CACHE`) are the table's, through frees and reuse.
+    #[test]
+    fn the_view_cache_gives_what_the_table_gives() {
+        let mut cache = crate::loop9c::Direct::<View>::new();
+        let mut heap = vec![0u64; 8 * 4];
+        let at = |n: usize| heap.as_ptr() as u64 + 32 * n as u64;
+        let (a, b) = (0x7a_0000_0001usize, 0x7a_0000_0002usize);
+        record(at(0), View::Shader(a, None));
+        record(at(1), View::Shader(b, None));
+        let words = |h: u64| record_at(h).map(|w| (w[1], w[2])).unwrap();
+        let (wa, wb) = (words(at(0)), words(at(1)));
+        for _ in 0..3 {
+            for (w, resource) in [(wa, a), (wb, b)] {
+                let (got, _) = view_entry_in(&mut cache, 256, w.0, w.1);
+                assert_eq!(got, view_entry_shared(w.0, w.1));
+                assert_eq!(got, Some(View::Shader(resource, None)));
+            }
+        }
+        // `a` goes: its entry is stale for the table, and so for the cache.
+        forget(a);
+        assert_eq!(view_entry_shared(wa.0, wa.1), None);
+        let (got, hit) = view_entry_in(&mut cache, 256, wa.0, wa.1);
+        assert_eq!((got, hit), (None, false));
+        // Its entry is reused by another view: the old words name nothing, the new ones the new view.
+        let c = 0x7a_0000_0003usize;
+        record(at(2), View::Shader(c, None));
+        let wc = words(at(2));
+        assert_eq!(view_entry_in(&mut cache, 256, wc.0, wc.1).0, Some(View::Shader(c, None)));
+        assert_eq!(view_entry_in(&mut cache, 256, wa.0, wa.1).0, view_entry_shared(wa.0, wa.1));
+        assert_eq!(view_entry_in(&mut cache, 256, wb.0, wb.1).0, Some(View::Shader(b, None)));
+        forget(b);
+        forget(c);
     }
 
     #[test]
