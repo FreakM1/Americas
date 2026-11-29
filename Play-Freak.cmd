@@ -349,6 +349,9 @@ rem Hidden console and the game failed: show the last log lines in a message box
 set "FZ_RC=%RC%"
 set "FZ_LOGF=%~dp0logs\ultimo.log"
 if "%FREAK_HIDDEN%"=="1" if not "%RC%"=="0" call :psrun FAIL
+echo First lines of the log:
+powershell -NoProfile -Command "Get-Content -TotalCount 30 '%~dp0logs\ultimo.log'"
+echo ...
 echo Last lines of the log:
 powershell -NoProfile -Command "Get-Content -Tail 25 '%~dp0logs\ultimo.log'"
 echo.
@@ -462,15 +465,45 @@ exit 0
 #PS-LOCK-END
 
 #PS-FAIL-BEGIN
+# The game closed with an error (hidden console): first 30 and last 25 lines of the log (the real error is often at the start),
+# in a window you can scroll and copy; the same text is saved in logs\falha.txt.
 $log = $env:FZ_LOGF
-$tail = ''
-try { if (Test-Path -LiteralPath $log) { $tail = (Get-Content -LiteralPath $log -Tail 15 -ErrorAction Stop) -join "`r`n" } } catch { }
-$tail = [regex]::Replace($tail, '\x1b\[[0-9;]*m', '')
-if ($tail.Length -gt 1500) { $tail = $tail.Substring($tail.Length - 1500) }
-if (-not $tail) { $tail = '(the log is empty)' }
-$msg = 'The game closed with code ' + $env:FZ_RC + ".`r`n`r`nLast lines of logs\ultimo.log:`r`n`r`n" + $tail
-if ($env:FREAK_NOMSGBOX -eq '1') { Write-Output $msg }
-else { try { $w = New-Object -ComObject WScript.Shell; [void]$w.Popup($msg, 0, 'Freakshow - the game did not start', 16 + 4096) } catch { } }
+$all = @()
+try { if (Test-Path -LiteralPath $log) { $all = @(Get-Content -LiteralPath $log -Encoding UTF8 -ErrorAction Stop) } } catch { }
+$all = @($all | ForEach-Object { $l = [regex]::Replace([string]$_, '\x1b\[[0-9;]*m', ''); if ($l.Length -gt 220) { $l.Substring(0, 220) + ' ...' } else { $l } })
+if ($all.Count -eq 0) { $body = '(the log is empty)' }
+elseif ($all.Count -le 55) { $body = $all -join "`r`n" }
+else { $body = (($all | Select-Object -First 30) -join "`r`n") + "`r`n`r`n[... " + ($all.Count - 55) + " lines left out; the whole file is logs\ultimo.log ...]`r`n`r`n" + (($all | Select-Object -Last 25) -join "`r`n") }
+$msg = 'The game closed with code ' + $env:FZ_RC + ".`r`n`r`nFirst 30 and last 25 lines of logs\ultimo.log (send logs\ultimo.log and logs\config.txt, or run Collect-Support-Info.cmd):`r`n`r`n" + $body
+try { [IO.File]::WriteAllText((Join-Path (Split-Path -Parent $log) 'falha.txt'), $msg, (New-Object Text.UTF8Encoding($false))) } catch { }
+if ($env:FREAK_NOMSGBOX -eq '1') { Write-Output $msg; exit 0 }
+$shown = $false
+try {
+    Add-Type -AssemblyName System.Windows.Forms
+    Add-Type -AssemblyName System.Drawing
+    $f = New-Object System.Windows.Forms.Form
+    $f.Text = 'Freakshow - the game did not start'
+    $f.StartPosition = 'CenterScreen'; $f.TopMost = $true
+    $f.ClientSize = New-Object System.Drawing.Size(900, 600)
+    $tb = New-Object System.Windows.Forms.TextBox
+    $tb.Multiline = $true; $tb.ReadOnly = $true; $tb.ScrollBars = 'Both'; $tb.WordWrap = $false
+    $tb.Font = New-Object System.Drawing.Font('Consolas', 9)
+    $tb.Dock = 'Fill'; $tb.Text = $msg; $tb.Select(0, 0)
+    $pn = New-Object System.Windows.Forms.FlowLayoutPanel
+    $pn.Dock = 'Bottom'; $pn.Height = 40; $pn.FlowDirection = 'RightToLeft'
+    $ok = New-Object System.Windows.Forms.Button; $ok.Text = 'Close'; $ok.Width = 100; $ok.Height = 28; $ok.DialogResult = 'OK'
+    $cp = New-Object System.Windows.Forms.Button; $cp.Text = 'Copy all'; $cp.Width = 100; $cp.Height = 28
+    $cp.Add_Click({ try { [System.Windows.Forms.Clipboard]::SetText($msg) } catch { } })
+    $pn.Controls.Add($ok); $pn.Controls.Add($cp)
+    $f.Controls.Add($tb); $f.Controls.Add($pn)
+    $f.AcceptButton = $ok
+    $shown = $true
+    [void]$f.ShowDialog()
+} catch { }
+if (-not $shown) {
+    $short = $msg; if ($short.Length -gt 1800) { $short = $short.Substring(0, 900) + "`r`n...`r`n" + $short.Substring($short.Length - 900) }
+    try { $w = New-Object -ComObject WScript.Shell; [void]$w.Popup($short, 0, 'Freakshow - the game did not start', 16 + 4096) } catch { }
+}
 exit 0
 #PS-FAIL-END
 

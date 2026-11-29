@@ -98,7 +98,7 @@ Send `logs\ultimo.log` (last run) and, if relevant, `logs\anterior.log` and `log
 Also say your GPU/driver (printed at start) and what the start screen was set to.
 
 ## Making the folder smaller
-The Rust source tree is not needed to play. `bin\freak-play.exe` (the only program: play build, optimised for AVX2 CPUs) is what runs. You can delete
+The Rust source tree is not needed to play. `bin\freak-play.exe` (the only program: play build; generic x86-64, but the game needs a CPU with AVX2) is what runs. You can delete
 all `target*\` folders (about 10 GB) after `bin\` has the binary. After a source change, run `tools\Build-Native.cmd`
 (with the game closed) to rebuild it and refresh `bin\freak-play.exe`.
 

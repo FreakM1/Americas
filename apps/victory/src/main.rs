@@ -4,6 +4,8 @@
 //! the user's cache directory (outside the repository).
 
 mod census;
+#[cfg(windows)]
+mod d3d12_sdk;
 mod inspect;
 #[cfg(all(windows, feature = "diagnostics"))]
 mod replay;
@@ -168,6 +170,9 @@ enum Console {
 }
 
 fn main() -> Result<()> {
+    // Before anything can load Direct3D 12: it reads the Agility SDK version asked for on first use.
+    #[cfg(windows)]
+    d3d12_sdk::match_d3d12_core();
     victory_core::logging::init("info");
     // The audio recorder `run` starts for `VICTORY_AUDIO_CAPTURE`.
     #[cfg(all(windows, feature = "diagnostics"))]

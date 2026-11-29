@@ -44,6 +44,84 @@ fn shader_model(device: &ID3D12Device) -> windows::core::Result<D3D_SHADER_MODEL
     Ok(sm.HighestShaderModel)
 }
 
+/// The highest shader model the host device offers, as the packed value (0x66 is 6.6): asks
+/// from the newest known down, since a runtime refuses (E_INVALIDARG) a version it does not know.
+fn highest_shader_model(device: &ID3D12Device) -> Option<i32> {
+    [0x67, 0x66, 0x65, 0x64, 0x63, 0x62, 0x61, 0x60].into_iter().find_map(|asked| {
+        let mut sm = D3D12_FEATURE_DATA_SHADER_MODEL { HighestShaderModel: D3D_SHADER_MODEL(asked) };
+        // SAFETY: a feature structure of the requested type and size.
+        unsafe {
+            device
+                .CheckFeatureSupport(D3D12_FEATURE_SHADER_MODEL, (&raw mut sm).cast(), size_of_val(&sm) as u32)
+                .ok()?;
+        }
+        Some(sm.HighestShaderModel.0)
+    })
+}
+
+/// The Direct3D 12 runtime this process loaded (`D3D12Core.dll`'s path): the one in
+/// `D3D12\` beside the executable, or Windows' own in System32.
+fn loaded_runtime() -> String {
+    use windows::Win32::System::LibraryLoader::{GetModuleFileNameW, GetModuleHandleW};
+    use windows::core::w;
+    // SAFETY: a module query by name, and a buffer of the length given.
+    unsafe {
+        let Ok(module) = GetModuleHandleW(w!("D3D12Core.dll")) else {
+            return "not loaded (d3d12.dll's own)".to_owned();
+        };
+        let mut buf = [0u16; 520];
+        let n = GetModuleFileNameW(Some(module), &mut buf) as usize;
+        String::from_utf16_lossy(&buf[..n.min(buf.len())])
+    }
+}
+
+/// Writes down, always (error and warn levels show in every build), what the host Direct3D 12
+/// offers, and a plain error where it cannot run the title: the translated shaders are shader
+/// model 6.6, which Windows 10's own Direct3D 12 does not have (it stops at 6.5). Without this
+/// line the title only closes, in a breakpoint, when its first pipeline is refused. Returns
+/// whether the requirements are met.
+pub fn log_requirements(device: &ID3D12Device) -> bool {
+    let name = adapter_desc(device)
+        .map(|d| String::from_utf16_lossy(&d.Description).trim_end_matches('\0').to_owned())
+        .unwrap_or_else(|_| "(unknown adapter)".to_owned());
+    let model = highest_shader_model(device);
+    let mut options = D3D12_FEATURE_DATA_D3D12_OPTIONS::default();
+    // SAFETY: a feature structure of the requested type and size.
+    let tier = unsafe {
+        device
+            .CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS, (&raw mut options).cast(), size_of_val(&options) as u32)
+            .ok()
+            .map(|()| options.ResourceBindingTier.0)
+    };
+    let model_text = model.map_or("unknown".to_owned(), |m| format!("{}.{}", m >> 4, m & 15));
+    let runtime = loaded_runtime();
+    tracing::info!(
+        adapter = %name,
+        shader_model = %model_text,
+        resource_binding_tier = ?tier,
+        runtime = %runtime,
+        "host Direct3D 12"
+    );
+    let mut ok = true;
+    if !model.is_some_and(|m| m >= D3D_SHADER_MODEL_6_6.0) {
+        ok = false;
+        tracing::error!(
+            adapter = %name,
+            shader_model = %model_text,
+            runtime = %runtime,
+            "this PC's Direct3D 12 offers shader model {model_text} and the game needs 6.6: the game will close at its first shader. Windows 10 needs Microsoft's D3D12 runtime in bin\\D3D12 (run Install-Freakshow.cmd again, with internet); also update the video driver (it must support shader model 6.6)"
+        );
+    }
+    if tier.is_some_and(|t| t < D3D12_RESOURCE_BINDING_TIER_3.0) {
+        tracing::warn!(
+            adapter = %name,
+            tier = ?tier,
+            "this GPU's resource binding tier is below 3: the game's bindless resources may not work on it"
+        );
+    }
+    ok
+}
+
 /// Create the device used by the runtime and offline pipeline checks.
 /// An explicit DXGI index or name in `VICTORY_D3D12_ADAPTER` takes priority.
 /// Otherwise prefer a high-performance SM 6.6 adapter, then try DXGI's

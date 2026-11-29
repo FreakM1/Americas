@@ -1,0 +1,11 @@
+# Microsoft's Direct3D 12 runtime (the D3D12 Agility SDK), which tools\Install-Freakshow.ps1 downloads into bin\D3D12 on Windows 10.
+# It is NOT part of this repository (Microsoft's file, Microsoft's licence): the installer fetches it and checks it against these values.
+# Source (official): https://api.nuget.org/v3-flatcontainer/microsoft.direct3d.d3d12/1.614.1/microsoft.direct3d.d3d12.1.614.1.nupkg
+# Where the values come from (checked 2026-11-29, by downloading the package from that URL):
+#   package_sha256 : SHA-256 of the .nupkg as downloaded; the same value (and the same core_sha256) is used by scripts/get-d3d12.ps1 of the VIctory-NVIDIA project.
+#   package SHA-512 (nuget.org catalog, packageHash, base64): BbqlUjFoSrEKPpBcm4XOePBK3pNg996EoGu647/DEjvMyqVjZHol4VHMdZEGvBnjd0DveFY1ktKOOnI/10S0Lw==
+#   core_sha256 / layers_sha256: SHA-256 of build/native/bin/x64/D3D12Core.dll and d3d12SDKLayers.dll inside it (file version 1.614.1.0, signed by Microsoft Corporation).
+version=1.614.1
+package_sha256=9880aa91602dd51dd6cf7911a2bca7a2323513b15338573cde014b3356eeaff2
+core_sha256=8a23d826b25b4329522ff451cb52b7f2b34d7f2913cfeb878371ce8bd765fe2d
+layers_sha256=10a1bb05c914ff8dcea45b50166759edb970677e9458c34a1a99f7e0aee7be87

@@ -58,6 +58,7 @@ Freakshow wraps a Rust compatibility layer (a fork of [VIctory](https://github.c
 - ✅ check that your game folder is complete (and list anything that is missing),
 - 🔧 build `Play-Freak.exe` with the C# compiler that already comes with Windows,
 - 📋 copy it next to your game files,
+- 🧱 on **Windows 10**, download Microsoft's Direct3D 12 runtime into `bin\D3D12` (needed for shader model 6.6; about 22 MB from nuget.org, checked by SHA-256 and by Microsoft's signature),
 - 🖥️ create the **GTA 6** shortcut on your desktop.
 
 **4. Open the “GTA 6” shortcut.** The start screen appears. Choose a preset, press **PLAY**, and wait for the shader progress bar.
@@ -71,9 +72,9 @@ To remove everything the installer added: run `Install-Freakshow.cmd -Uninstall`
 
 | | Minimum | Recommended |
 |---|---|---|
-| **OS** | Windows 10 x64 | Windows 11 x64 |
+| **OS** | Windows 10 x64 (the installer adds Microsoft's Direct3D 12 runtime in `bin\D3D12`) | Windows 11 x64 |
 | **GPU** | Direct3D 12 GPU | NVIDIA RTX with a recent driver (developed and tested on RTX) |
-| **CPU** | 6 cores, AVX2 | The faster the better: **the CPU is the bottleneck** |
+| **CPU** | 6 cores, **AVX2 required** (Intel 2013+/AMD Ryzen); without it the game does not start | The faster the better: **the CPU is the bottleneck** |
 | **RAM** | 16 GB (+ a large Windows page file) | 32 GB |
 | **Disk** | NTFS drive, SSD | ~5 GB free for the shader cache |
 | **Game** | Your own complete copy | — |
@@ -127,6 +128,19 @@ Do not open it directly. Always use the **GTA 6** shortcut or `Play-Freak.cmd`: 
 </details>
 
 <details>
+<summary><b>The game opens and closes at once ("the game closed with code -2147483645 / 0x80000003")</b></summary>
+
+That is a breakpoint inside the game, which happens when the graphics layer cannot do what the game needs. Most likely causes, in order:
+
+1. **Windows 10:** its own Direct3D 12 stops at shader model 6.5 and the game needs 6.6. Run `Install-Freakshow.cmd` again (with internet): it downloads Microsoft's Direct3D 12 runtime into `bin\D3D12`. Check that `bin\D3D12\D3D12Core.dll` exists. (`Install-Freakshow.cmd -ForceD3D12` does it on Windows 11 too.)
+2. **Old graphics driver:** update it (NVIDIA, AMD or Intel; it must support Direct3D 12 with shader model 6.6).
+3. **CPU without AVX2:** the installer warns about it; the game cannot run there.
+4. A game folder that is not complete (the installer lists what is missing).
+
+The first lines of `logs\ultimo.log` say which one it is (look for `host Direct3D 12` and any `ERROR`): the failure window now shows the first 30 and the last 25 lines. If it is still not clear, double-click **`Collect-Support-Info.cmd`** and send the file it creates.
+</details>
+
+<details>
 <summary><b>Water or clothes look black</b></summary>
 
 Usually the Windows page file (see the warning above) or an option saved from the F1 menu (for example *Light estimate OFF*). In F1 use **RESET IN-GAME OVERRIDES**.
@@ -144,7 +158,7 @@ Pick **LOW** or **VERY LOW**, open **F3** and look at the first line: *BOUND CPU
 *Button prompts = PC* needs Python 3.8+ once and the game on an NTFS drive. It builds a separate mirror folder; your original files are never modified. It uses the third-party **iconicpink-blue** mod, which is **not** included (place the mod folder at `freakshow/iconicpink-blue/`).
 </details>
 
-**Reporting a problem:** send `logs/ultimo.log`, `logs/config.txt`, your GPU/driver and the preset you used.
+**Reporting a problem:** double-click **`Collect-Support-Info.cmd`**. It writes one text file, `Freakshow-support-info.txt`, on your desktop with your Windows version, GPU and driver, CPU (AVX2), RAM and page file, whether `bin\D3D12` exists, the start and end of `logs\ultimo.log` and `logs\config.txt`. Your user name and folders are replaced by `<user>`; nothing is sent anywhere, you look at the file and send it yourself. Also say which preset you used.
 
 ## 📈 Where it stands
 
@@ -165,7 +179,8 @@ Most of the time goes to translating the console’s GPU command lists on the CP
 | `launcher/` | start screen and the option catalogue |
 | `bin/freak-play.exe` | the emulator (built from this source) |
 | `crates/`, `apps/` | the Rust source |
-| `tools/` | installer, hardware detector, build scripts |
+| `Collect-Support-Info.cmd` | writes the support file to send when something fails |
+| `tools/` | installer, hardware detector, build scripts, Microsoft D3D12 runtime hashes (`d3d12-runtime.txt`) |
 
 Developers: `tools/Build-Native.cmd` builds an exe tuned for your CPU; `tools/Build-Release.cmd` builds the generic one that ships here.
 
@@ -220,6 +235,7 @@ Developers: `tools/Build-Native.cmd` builds an exe tuned for your CPU; `tools/Bu
 - ✅ confere se a pasta do jogo está completa (e lista o que faltar),
 - 🔧 gera o `Play-Freak.exe` com o compilador C# que já vem no Windows,
 - 📋 copia o exe para junto dos arquivos do jogo,
+- 🧱 no **Windows 10**, baixa o runtime Direct3D 12 da Microsoft para `bin\D3D12` (necessário para o shader model 6.6; cerca de 22 MB do nuget.org, conferido por SHA-256 e pela assinatura da Microsoft),
 - 🖥️ cria o atalho **GTA 6** na área de trabalho.
 
 **4. Abra o atalho “GTA 6”.** A tela inicial aparece. Escolha um preset, clique em **PLAY** e espere a barra de progresso dos shaders.
@@ -249,6 +265,27 @@ Para remover tudo o que o instalador criou: `Install-Freakshow.cmd -Uninstall` (
 - **Primeira partida demorada:** é normal. A barra **Preparing shaders** mostra o progresso; dá para **Cancelar** ou **Pular** (ele pergunta antes).
 - **Texturas pretas (roupas, água):** aumente o **arquivo de paginação** do Windows e, no F1, use **RESET IN-GAME OVERRIDES**.
 - **Não abra o `freak-play.exe` direto:** ele fecha. Use sempre o atalho **GTA 6** ou o `Play-Freak.cmd`.
+
+## 🧯 Solução de problemas
+
+<details>
+<summary><b>O jogo abre e fecha na hora (“the game closed with code -2147483645 / 0x80000003”)</b></summary>
+
+É um breakpoint dentro do jogo, que acontece quando a camada gráfica não consegue fazer o que o jogo precisa. Causas mais prováveis, em ordem:
+
+1. **Windows 10:** o Direct3D 12 dele vai só até o shader model 6.5 e o jogo precisa do 6.6. Rode o `Install-Freakshow.cmd` de novo (com internet): ele baixa o runtime Direct3D 12 da Microsoft para `bin\D3D12`. Confira se existe `bin\D3D12\D3D12Core.dll`. (`Install-Freakshow.cmd -ForceD3D12` faz isso também no Windows 11.)
+2. **Driver de vídeo antigo:** atualize (NVIDIA, AMD ou Intel; precisa suportar Direct3D 12 com shader model 6.6).
+3. **CPU sem AVX2:** o instalador avisa; o jogo não roda assim.
+4. Pasta do jogo incompleta (o instalador lista o que falta).
+
+As primeiras linhas de `logs\ultimo.log` dizem qual é (procure `host Direct3D 12` e qualquer `ERROR`): a janela de falha agora mostra as primeiras 30 e as últimas 25 linhas. Se ainda não estiver claro, dê duplo clique em **`Collect-Support-Info.cmd`** e mande o arquivo que ele cria.
+</details>
+
+<details>
+<summary><b>Como pedir ajuda</b></summary>
+
+Dê duplo clique em **`Collect-Support-Info.cmd`**. Ele cria na área de trabalho o arquivo `Freakshow-support-info.txt` com a versão do Windows, placa de vídeo e driver, CPU (AVX2), RAM e arquivo de paginação, se existe `bin\D3D12` e o começo e o fim de `logs\ultimo.log` e `logs\config.txt`. Seu nome de usuário e suas pastas são trocados por `<user>`; nada é enviado, você confere o arquivo e manda você mesmo. Diga também qual preset usou.
+</details>
 
 ## 📈 Situação atual
 
