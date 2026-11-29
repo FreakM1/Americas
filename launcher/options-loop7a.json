@@ -1,0 +1,71 @@
+{
+ "version": 1,
+ "note": "Options of loop 7a (docs/notes-loop7a.md). Same schema as options-loop6.json. Defaults off. The launcher must load this file. Both need a rebuilt freak-play.exe. Neither changes the shader cache. Nothing was run in the game.",
+ "options": [
+  {
+   "id": "guard_cover_runs",
+   "tab": "performance",
+   "group": "cpu",
+   "suggested_group": "cpu",
+   "hardware": "any",
+   "label": "Change protections of title memory a run at a time",
+   "help": "What it does: when the title's guarded memory is made read-only (its other views) or opened again, runs of neighbouring 64 KiB blocks that are one region get one VirtualProtect call instead of one per block; a run that is not one region goes block by block as before. Gain: fewer calls and TLB flushes under the guards lock (the log showed 250 lock waits, 62 ms a frame, all threads); several ms of lock time if aliased views are a big part of the 424-599 blocks made read-only a frame; not measured. Risk: low to medium (same blocks end up read-only; a test compares both modes on real mapped views). Use when 'waiting for the guards' is high. Needs the rebuilt freak-play.exe (loop 7a code).",
+   "kind": "toggle",
+   "name": "VICTORY_COVER_RUNS",
+   "default": "",
+   "values": [
+    {
+     "value": "",
+     "label": "Off (default)"
+    },
+    {
+     "value": "1",
+     "label": "On"
+    }
+   ],
+   "presets": {
+    "low": "",
+    "medium": "",
+    "high": ""
+   },
+   "effect": "cpu",
+   "risk": "needs-test",
+   "level": "advanced",
+   "requires": "",
+   "shader_cache": false
+  }
+  ,
+  {
+   "id": "guard_one_lock",
+   "tab": "performance",
+   "group": "cpu",
+   "suggested_group": "cpu",
+   "hardware": "any",
+   "label": "Take the guards lock once for each asking about title memory",
+   "help": "What it does: the asking about a range of title memory (guard) looked at the range's notes under the guards lock, let it go, and took it again; with this on and no holes to ask Windows about, it keeps it. Gain: about half the lock takings of those askings (hundreds a frame), less waiting by the title's write faults; not measured. Risk: low (no new lock order; a subset of the old interleavings). Use together with or after the previous option when 'guards N waits' in the log is high. Needs the rebuilt freak-play.exe (loop 7a code).",
+   "kind": "toggle",
+   "name": "VICTORY_GUARD_ONE_LOCK",
+   "default": "",
+   "values": [
+    {
+     "value": "",
+     "label": "Off (default)"
+    },
+    {
+     "value": "1",
+     "label": "On"
+    }
+   ],
+   "presets": {
+    "low": "",
+    "medium": "",
+    "high": ""
+   },
+   "effect": "cpu",
+   "risk": "needs-test",
+   "level": "advanced",
+   "requires": "",
+   "shader_cache": false
+  }
+ ]
+}

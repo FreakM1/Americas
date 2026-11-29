@@ -157,6 +157,74 @@ fn bank() -> usize {
     .unwrap_or(0)
 }
 
+/// A cheap hasher for the keys of the maps below (two addresses: the
+/// standard one is SipHash, a few dozen ns a call at each refresh).
+#[derive(Default)]
+struct Fast(u64);
+
+impl std::hash::Hasher for Fast {
+    fn finish(&self) -> u64 {
+        self.0
+    }
+    fn write(&mut self, bytes: &[u8]) {
+        for &byte in bytes {
+            self.write_u64(u64::from(byte));
+        }
+    }
+    fn write_u64(&mut self, n: u64) {
+        self.0 = (self.0 ^ n).wrapping_mul(0x9e37_79b9_7f4a_7c15).rotate_left(26).wrapping_mul(0x9e37_79b9_7f4a_7c15);
+    }
+    fn write_usize(&mut self, n: usize) {
+        self.write_u64(n as u64);
+    }
+}
+
+type Map<V> = HashMap<(usize, usize), V, std::hash::BuildHasherDefault<Fast>>;
+
+/// Two counts and two sums of a range put together.
+fn add_pairs(a: &mut (u64, u64), b: (u64, u64)) {
+    a.0 += b.0;
+    a.1 += b.1;
+}
+
+/// A map by range (start, length) that the threads note into without
+/// waiting for each other: a map and a lock for each of [`BANKS`] sets
+/// (as [`COUNT`]'s), put together when it is taken for the log. Every
+/// refresh of a copy noted its range into one map behind one lock, from the
+/// six threads that refresh beside one another.
+struct Sharded<V>([Mutex<Option<Map<V>>>; BANKS]);
+
+impl<V> Sharded<V> {
+    const fn new() -> Self {
+        Sharded([const { Mutex::new(None) }; BANKS])
+    }
+
+    /// `add` to the entry of `key` in this thread's set (`start` if there is none).
+    fn note(&self, key: (usize, usize), start: V, add: impl FnOnce(&mut V)) {
+        let mut map = self.0[bank()].lock().unwrap_or_else(|e| e.into_inner());
+        add(map.get_or_insert_with(Default::default).entry(key).or_insert(start));
+    }
+
+    /// Everything noted since the last taking, the sets put together by `merge`.
+    fn take(&self, merge: impl Fn(&mut V, V)) -> Map<V> {
+        let mut all: Map<V> = Map::default();
+        for set in &self.0 {
+            let Some(map) = set.lock().unwrap_or_else(|e| e.into_inner()).take() else {
+                continue;
+            };
+            for (key, value) in map {
+                match all.entry(key) {
+                    std::collections::hash_map::Entry::Occupied(mut had) => merge(had.get_mut(), value),
+                    std::collections::hash_map::Entry::Vacant(free) => {
+                        free.insert(value);
+                    }
+                }
+            }
+        }
+        all
+    }
+}
+
 pub(crate) fn add(c: C, n: u64) {
     COUNT[bank()].0[c as usize].fetch_add(n, Relaxed);
 }
@@ -184,21 +252,21 @@ pub(crate) fn mode() -> u8 {
 }
 
 /// Per source range (start, length): copies, bytes, microseconds, memory type.
-type Ranges = HashMap<(usize, usize), (u64, u64, u64, u32)>;
-static RANGES: Mutex<Option<Ranges>> = Mutex::new(None);
+type Ranges = (u64, u64, u64, u32);
+static RANGES: Sharded<Ranges> = Sharded::new();
 
 /// Per range copied whole because its memory is not watched (start,
 /// length): copies and microseconds.
-static WHOLE: Mutex<Option<HashMap<(usize, usize), (u64, u64)>>> = Mutex::new(None);
+static WHOLE: Sharded<(u64, u64)> = Sharded::new();
 
 /// `len` bytes at `src`, memory that is not watched, were copied whole in
 /// `us`.
 pub(crate) fn whole(src: usize, len: usize, us: u64) {
     add(C::WholeUs, us);
-    let mut map = WHOLE.lock().unwrap_or_else(|e| e.into_inner());
-    let e = map.get_or_insert_with(HashMap::new).entry((src, len)).or_insert((0, 0));
-    e.0 += 1;
-    e.1 += us;
+    WHOLE.note((src, len), (0, 0), |e| {
+        e.0 += 1;
+        e.1 += us;
+    });
 }
 
 /// The longest wait for the card since the last line: microseconds, and
@@ -282,27 +350,24 @@ pub(crate) fn barrier_test() -> u8 {
 
 /// Per range compared after a submission (start, length): times, and the
 /// bytes of it written back to the title.
-static COMPARED: Mutex<Option<HashMap<(usize, usize), (u64, u64)>>> = Mutex::new(None);
+static COMPARED: Sharded<(u64, u64)> = Sharded::new();
 
 /// `len` bytes at `src` were compared after a submission and `written` of
 /// them put back into title memory.
 pub(crate) fn compared(src: usize, len: usize, written: usize) {
-    let mut map = COMPARED.lock().unwrap_or_else(|e| e.into_inner());
-    let e = map.get_or_insert_with(HashMap::new).entry((src, len)).or_insert((0, 0));
-    e.0 += 1;
-    e.1 += written as u64;
+    COMPARED.note((src, len), (0, 0), |e| {
+        e.0 += 1;
+        e.1 += written as u64;
+    });
 }
 
 /// A copy of `len` bytes from `src` (memory type `kind`) took `us`.
 pub(crate) fn range(src: usize, len: usize, us: u64, kind: u32) {
-    let mut map = RANGES.lock().unwrap_or_else(|e| e.into_inner());
-    let e = map
-        .get_or_insert_with(HashMap::new)
-        .entry((src, len))
-        .or_insert((0, 0, 0, kind));
-    e.0 += 1;
-    e.1 += len as u64;
-    e.2 += us;
+    RANGES.note((src, len), (0, 0, 0, kind), |e| {
+        e.0 += 1;
+        e.1 += len as u64;
+        e.2 += us;
+    });
 }
 
 /// Our own allocations alive now, by size of block (under 4 KiB, to 64 KiB,
@@ -1261,8 +1326,8 @@ pub(crate) fn log(frames: f64) {
         c[C::PartsTogether as usize],
     );
     // What is copied whole, largest first: memory nobody tells us about.
-    let whole = WHOLE.lock().unwrap_or_else(|e| e.into_inner()).take();
-    let mut whole: Vec<_> = whole.into_iter().flatten().collect();
+    let whole = WHOLE.take(add_pairs);
+    let mut whole: Vec<_> = whole.into_iter().collect();
     whole.sort_by_key(|&((_, len), (n, _))| std::cmp::Reverse(len as u64 * n));
     tracing::info!(
         "  copied whole (memory not watched): {:.1} ms per frame in {} ranges; the largest follow",
@@ -1356,8 +1421,8 @@ pub(crate) fn log(frames: f64) {
     );
     // What is compared after submissions, largest first, and how much of
     // it shaders had written.
-    let compared = COMPARED.lock().unwrap_or_else(|e| e.into_inner()).take();
-    let mut compared: Vec<_> = compared.into_iter().flatten().collect();
+    let compared = COMPARED.take(add_pairs);
+    let mut compared: Vec<_> = compared.into_iter().collect();
     compared.sort_by_key(|&((_, len), (n, _))| std::cmp::Reverse(len as u64 * n));
     tracing::info!("  compared after submissions: {} ranges; the largest follow", compared.len());
     for ((src, len), (n, written)) in compared.into_iter().take(8) {
@@ -1395,8 +1460,12 @@ pub(crate) fn log(frames: f64) {
         .collect();
     tracing::info!("  list calls by thread: {} threads; {}", recorders.len(), busiest.join(", "));
     log_memory();
-    let ranges = RANGES.lock().unwrap_or_else(|e| e.into_inner()).take();
-    let mut ranges: Vec<_> = ranges.into_iter().flatten().collect();
+    let ranges = RANGES.take(|a, b| {
+        a.0 += b.0;
+        a.1 += b.1;
+        a.2 += b.2;
+    });
+    let mut ranges: Vec<_> = ranges.into_iter().collect();
     ranges.sort_by_key(|&(_, (_, bytes, _, _))| std::cmp::Reverse(bytes));
     for ((src, len), (n, bytes, us, _)) in ranges.into_iter().take(10) {
         use windows_sys::Win32::System::Memory::{MEMORY_BASIC_INFORMATION, VirtualQuery};
@@ -1411,5 +1480,46 @@ pub(crate) fn log(frames: f64) {
             bytes as f64 / 1e6 / frames,
             us as f64 / 1e3 / frames
         );
+    }
+}
+
+#[cfg(test)]
+mod sharded_tests {
+    use super::*;
+
+    /// What the threads note, in sets of their own, is what one map holding
+    /// all of it would hold.
+    #[test]
+    fn sets_put_together_hold_what_one_map_holds() {
+        let once: Sharded<(u64, u64)> = Sharded::new();
+        let model = Mutex::new(HashMap::<(usize, usize), (u64, u64)>::new());
+        std::thread::scope(|scope| {
+            for t in 0..8u64 {
+                let (once, model) = (&once, &model);
+                scope.spawn(move || {
+                    let mut seed = 77 + t;
+                    for _ in 0..2000 {
+                        seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+                        let key = ((seed >> 40) as usize % 37, (seed >> 20) as usize % 3);
+                        let us = (seed >> 50) % 100;
+                        once.note(key, (0, 0), |e| {
+                            e.0 += 1;
+                            e.1 += us;
+                        });
+                        let mut model = model.lock().unwrap();
+                        let e = model.entry(key).or_insert((0, 0));
+                        e.0 += 1;
+                        e.1 += us;
+                    }
+                });
+            }
+        });
+        let all = once.take(add_pairs);
+        let model = model.into_inner().unwrap();
+        assert_eq!(all.len(), model.len());
+        for (key, value) in &model {
+            assert_eq!(all.get(key), Some(value), "{key:?}");
+        }
+        assert!(once.take(add_pairs).is_empty(), "taken");
     }
 }
