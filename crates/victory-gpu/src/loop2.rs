@@ -279,6 +279,7 @@ pub(crate) fn log(frames: f64, names: &[&str]) {
     crate::loop7g::log(frames);
     crate::loop8a::log(frames);
     crate::loop8c::log(frames);
+    crate::loop8e::log(frames);
     crate::loop8b::log(frames);
     crate::loop8d::log(frames);
     crate::loop8f::log(frames);

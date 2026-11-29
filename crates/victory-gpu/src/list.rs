@@ -1844,16 +1844,24 @@ mod state {
         one_range: i32,
         depth: *const u64,
     ) {
-        let handles: Vec<u64> = if one_range != 0 && !handles.is_null() {
-            // SAFETY: the title passes the first handle.
-            let first = unsafe { *handles };
-            (0..u64::from(count)).map(|i| first + 128 * i).collect()
-        } else {
-            items(handles, count).to_vec()
-        };
         // SAFETY: the title passes a handle or null.
         let depth = unsafe { depth.as_ref() }.copied().unwrap_or(0);
-        with_state(this, |list, s| s.set_targets(list, &handles, depth));
+        // (Loop 8e: no `Vec` for up to eight handles; the title's own are read in place.)
+        if one_range != 0 && !handles.is_null() {
+            // SAFETY: the title passes the first handle.
+            let first = unsafe { *handles };
+            let mut small = [0u64; 8];
+            if let Some(made) = crate::loop8e::ranged(first, count, &mut small) {
+                crate::loop8e::targets(false);
+                return with_state(this, |list, s| s.set_targets(list, made, depth));
+            }
+            crate::loop8e::targets(true);
+            let handles: Vec<u64> = (0..u64::from(count)).map(|i| first + 128 * i).collect();
+            return with_state(this, |list, s| s.set_targets(list, &handles, depth));
+        }
+        crate::loop8e::targets(false);
+        let handles = items(handles, count);
+        with_state(this, |list, s| s.set_targets(list, handles, depth));
     }
     pub(super) extern "system" fn draw(
         this: This,
@@ -1943,6 +1951,9 @@ mod state {
 }
 
 fn count_draw() {
+    if crate::loop8e::lean_counts() {
+        return crate::loop8e::draw();
+    }
     DRAWS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
 }
 
@@ -2022,6 +2033,9 @@ pub(crate) fn take_indirect() -> u64 {
 }
 static INDIRECT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 fn count_dispatch() {
+    if crate::loop8e::lean_counts() {
+        return crate::loop8e::dispatch();
+    }
     DISPATCHES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
 }
 #[cfg(not(windows))]
@@ -2035,7 +2049,8 @@ static DISPATCHES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::
 /// recorded since the last call.
 pub(crate) fn take_counts() -> (u64, u64) {
     use std::sync::atomic::Ordering::Relaxed;
-    (DRAWS.swap(0, Relaxed), DISPATCHES.swap(0, Relaxed))
+    let (d, p) = crate::loop8e::take();
+    (DRAWS.swap(0, Relaxed) + d, DISPATCHES.swap(0, Relaxed) + p)
 }
 
 /// A GPU wait for a memory value: the list's commands after it run when
