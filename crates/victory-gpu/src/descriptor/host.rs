@@ -503,6 +503,7 @@ fn neutral_for(view: &View, at: D3D12_CPU_DESCRIPTOR_HANDLE) -> Option<ID3D12Res
         null_for(view, at);
         return None;
     };
+    crate::loop8g::count(crate::loop8g::C::Neutral);
     // SAFETY: a slot of our heap, a live texture.
     unsafe { host.device.CreateShaderResourceView(texture, Some(&desc), at) };
     Some(texture.clone())
@@ -1296,6 +1297,28 @@ impl TextureQueue {
         let write = self.writes;
         let due = self.slots.get(&index).map_or(due, |w| w.due.min(due));
         self.queue_insert(index, Waiting { due, written: frame, write, looks: 0, mapped: 0, checked: (0, 0, 0, 0, 0) });
+    }
+
+    /// `VICTORY_WAKE_WAITING` (loop 8g): up to `cap` entries from `*cursor` on that waited for
+    /// memory for several looks in a row are due at the next frame, with a short back-off again.
+    /// Their write is kept, so the pass's answer for them still counts. Returns how many.
+    fn wake_waiting(&mut self, frame: u64, cap: usize, cursor: &mut u32) -> usize {
+        let mut woken = 0;
+        let mut last = None;
+        for (&index, w) in self.slots.range_mut(*cursor..) {
+            last = Some(index);
+            if crate::loop8g::should_wake(w.looks, w.mapped, w.due, frame) {
+                w.due = frame + 1;
+                w.looks = 1;
+                woken += 1;
+                if woken >= cap {
+                    break;
+                }
+            }
+        }
+        // Wraps to the start once the end was reached without filling the cap.
+        *cursor = if woken >= cap { last.map_or(0, |i| i.saturating_add(1)) } else { 0 };
+        woken
     }
 
     /// Bytes of slot `index`'s memory that were mapped at its last upload
@@ -2532,6 +2555,7 @@ impl HostHeap {
                 }
             }
         }
+        crate::loop8g::count(crate::loop8g::C::Gone);
         self.unmake(index);
         STALE[4].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         true
@@ -2871,6 +2895,30 @@ impl HostHeap {
         }
     }
 
+    /// `VICTORY_WAKE_WAITING=<ms>` (loop 8g): see [`TextureQueue::wake_waiting`]; at most once
+    /// every that many ms. Returns how many entries were woken.
+    pub(crate) fn texture_slots_wake(&self, frame: u64) -> usize {
+        static LAST: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        static CURSOR: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+        use std::sync::atomic::Ordering::Relaxed;
+        let Some(ms) = crate::loop8g::wake_ms() else { return 0 };
+        if self.sampler {
+            return 0;
+        }
+        let now = crate::host::now_ms();
+        if now.saturating_sub(LAST.load(Relaxed)) < ms {
+            return 0;
+        }
+        LAST.store(now, Relaxed);
+        let mut cursor = CURSOR.load(Relaxed);
+        let woken = self.textures.lock().unwrap_or_else(|e| e.into_inner()).wake_waiting(frame, 2048, &mut cursor);
+        CURSOR.store(cursor, Relaxed);
+        for _ in 0..woken {
+            crate::loop8g::count(crate::loop8g::C::Woken);
+        }
+        woken
+    }
+
     /// Makes host slot `index` null again, as it is before its view is
     /// made: a null view of the kind it held. Under its lock ([`Made`]).
     fn unmake(&self, index: u32) {
@@ -3159,6 +3207,9 @@ impl HostHeap {
     pub(crate) fn make_at(&self, index: u32, view: &View) {
         let kept = make_twinned(view, self.at(index), self.twin(index));
         if kept.is_none() {
+            if is_texture_view(view) {
+                crate::loop8g::count(crate::loop8g::C::DrawNull);
+            }
             null_for(view, self.at(index));
         }
         self.put(index);
@@ -3780,6 +3831,9 @@ impl HostHeap {
             #[cfg(feature = "diagnostics")]
             if !self.sampler && is_texture_view(&view) {
                 note_before(index, shown, if later { "null, waits" } else { "at once" });
+            }
+            if later && is_texture_view(&view) {
+                crate::loop8g::count(crate::loop8g::C::Waits);
             }
             self.quick_is(index, 0);
             self.made.set(index, if later { 0 } else { key });
@@ -4790,6 +4844,7 @@ fn make_twinned(
                 }
                 let mut desc = desc.as_ref().map(srv_desc);
                 if !fits(texture, desc.as_mut().map(|d| &mut d.Format), false) {
+                    crate::loop8g::count(crate::loop8g::C::Refused);
                     return None;
                 }
                 // Levels on demand (`crate::tiles`): a texture made level by
@@ -4837,6 +4892,7 @@ fn make_twinned(
             {
                 buffer_srv(data as u64, len, srv_desc(desc), at, twin)
             } else {
+                crate::loop8g::count(crate::loop8g::C::NoHostCopy);
                 None
             }
         }
@@ -4919,6 +4975,13 @@ fn make_twinned(
             const BUFFER: u32 = 1;
             if resource[0] != BUFFER {
                 let at = u64::from(desc[10]) | u64::from(desc[11]) << 32;
+                if !*unordered {
+                    crate::loop8g::count(if at == 0 {
+                        crate::loop8g::C::ZeroAddress
+                    } else {
+                        crate::loop8g::C::Unmirrored
+                    });
+                }
                 if *unordered || at != 0 {
                     // shortcut: unordered access to a texture the title placed
                     // itself is not mirrored; give it a resource as shader
@@ -5313,6 +5376,9 @@ pub(crate) fn placed_texture(view: &View) -> Option<View> {
 /// view. Writes to it are dropped, reads give zeros.
 fn null_for(view: &View, at: D3D12_CPU_DESCRIPTOR_HANDLE) {
     let Some(host) = host() else { return };
+    if loop8g_null(view, at) {
+        return;
+    }
     let is_buffer = |r: &usize| crate::resource::buffer_bytes(*r as crate::object::This).is_some();
     // Unordered views: whether a buffer, and the title's view dimension.
     let (buffer, dimension) = match view {
@@ -5452,6 +5518,54 @@ fn null_like(words: &[u32; 10], at: D3D12_CPU_DESCRIPTOR_HANDLE) {
     };
 }
 
+/// Counts the null view about to be made for `view` (`VICTORY_PLACEHOLDER_LOG`) and, with
+/// `VICTORY_GRAY_NULL=1`, makes a 2D texture's or array's as the gray neutral texture instead.
+/// True: made here. No recursion into [`null_for`].
+fn loop8g_null(view: &View, at: D3D12_CPU_DESCRIPTOR_HANDLE) -> bool {
+    use crate::loop8g::{C, count, gray_dimension, gray_null};
+    let dimension = match view {
+        View::Shader(r, Some(desc))
+            if crate::resource::buffer_bytes(*r as crate::object::This).is_none() && desc[1] != 1 =>
+        {
+            desc[1]
+        }
+        View::Placed(false, resource, desc) if resource[0] != 1 => desc[1],
+        _ => return false,
+    };
+    if !gray_dimension(dimension) {
+        count(C::NullOther);
+        return false;
+    }
+    count(C::NullTex);
+    if !gray_null() {
+        return false;
+    }
+    let (Some(texture), Some(host)) = (neutral(), host()) else { return false };
+    let desc = if dimension == 4 {
+        D3D12_SHADER_RESOURCE_VIEW_DESC {
+            Format: DXGI_FORMAT_R8G8B8A8_UNORM,
+            ViewDimension: D3D12_SRV_DIMENSION_TEXTURE2D,
+            Shader4ComponentMapping: D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING,
+            Anonymous: D3D12_SHADER_RESOURCE_VIEW_DESC_0 {
+                Texture2D: D3D12_TEX2D_SRV { MipLevels: 1, ..Default::default() },
+            },
+        }
+    } else {
+        D3D12_SHADER_RESOURCE_VIEW_DESC {
+            Format: DXGI_FORMAT_R8G8B8A8_UNORM,
+            ViewDimension: D3D12_SRV_DIMENSION_TEXTURE2DARRAY,
+            Shader4ComponentMapping: D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING,
+            Anonymous: D3D12_SHADER_RESOURCE_VIEW_DESC_0 {
+                Texture2DArray: D3D12_TEX2D_ARRAY_SRV { MipLevels: 1, ArraySize: 1, ..Default::default() },
+            },
+        }
+    };
+    // SAFETY: a slot of our heap, a live texture (the neutral one is never released).
+    unsafe { host.device.CreateShaderResourceView(texture, Some(&desc), at) };
+    count(C::Gray);
+    true
+}
+
 /// A view that reads zeros, for slots whose view the host cannot make.
 /// shortcut: slots with no view at all (kind unknown) get this null 2D
 /// view; null buffer views there did not stop the world's low-address
@@ -5499,6 +5613,38 @@ mod tests {
         // One big slot is never behind more than `share` small ones.
         let many: Vec<u64> = (0..50).map(|i| if i == 40 { 9 * MB } else { 1000 }).collect();
         assert!(priority_permutation(&many, MB, 3).iter().position(|&i| i == 40).unwrap() <= 3);
+    }
+
+    /// `VICTORY_WAKE_WAITING`: a slot on a long back-off with nothing ever uploaded is due at
+    /// the next frame, with a short back-off again; others are left; the cap holds and the
+    /// cursor moves on.
+    #[test]
+    fn long_waiting_slots_are_woken_within_a_cap() {
+        let mut q = TextureQueue::default();
+        for i in 0..6u32 {
+            q.written(30 + i, 1, 0, false);
+        }
+        let due = q.due(1, 100);
+        // Slots 30..34 looked at four times in a row (back-off to 8 frames), 35 once.
+        for &(index, write) in &due {
+            let looks = if index < 34 { 4 } else { 1 };
+            let mut frame = 1;
+            for _ in 0..looks {
+                q.later(index, write, frame, 8);
+                frame += 8;
+            }
+        }
+        let mut cursor = 0;
+        assert_eq!(q.wake_waiting(2, 2, &mut cursor), 2);
+        assert_eq!(cursor, 32, "stops after the second one woken");
+        assert_eq!(q.wake_waiting(2, 10, &mut cursor), 2);
+        assert_eq!(cursor, 0, "wrapped");
+        let now: Vec<u32> = q.due(2, 100).into_iter().map(|d| d.0).collect();
+        assert!(!now.contains(&30) && !now.contains(&33), "woken ones are due the frame after");
+        let again: Vec<u32> = q.due(3, 100).into_iter().map(|d| d.0).collect();
+        assert!(again.contains(&30) && again.contains(&33));
+        // Already woken ones are not woken twice.
+        assert_eq!(q.wake_waiting(2, 10, &mut cursor), 0);
     }
 
     /// A view of a host copy that begins at a later level shows the same
