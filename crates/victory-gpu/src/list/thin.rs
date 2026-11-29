@@ -193,6 +193,8 @@ pub(crate) struct Recording {
     /// The last call translated asked for a wait for every earlier shader
     /// write, and only calls of a state came since (`VICTORY_UAV_DEDUP`).
     uav_open: AtomicBool,
+    /// The translation's memory between streams (`VICTORY_CARRY_CACHES`, loop 8b).
+    carry: Mutex<Option<Box<Carry>>>,
 }
 
 #[derive(Default)]
@@ -218,6 +220,7 @@ impl Recording {
             abandoned: AtomicBool::new(false),
             closed_at: AtomicU64::new(0),
             uav_open: AtomicBool::new(false),
+            carry: Mutex::new(None),
         }
     }
 
@@ -253,7 +256,7 @@ impl Recording {
                 (chunk, inner.back as This)
             };
             let began = std::time::Instant::now();
-            let (calls, closed) = translate(back, &chunk, &self.uav_open, || self.abandoned.load(Acquire));
+            let (calls, closed) = translate(back, &chunk, &self.uav_open, &self.carry, || self.abandoned.load(Acquire));
             STATS[0].fetch_add(calls, Relaxed);
             STATS[1].fetch_add(began.elapsed().as_micros() as u64, Relaxed);
             let mut inner = held(&self.inner);
@@ -708,20 +711,36 @@ extern "system" fn copy_texture_region_x(
 
 /// Makes the calls of a stream on `list`: how many, and whether the last one
 /// closed it. Once `left` says so only what must not be lost is done.
-fn translate(list: This, stream: &[u64], uav: &AtomicBool, left: impl Fn() -> bool) -> (u64, bool) {
+fn translate(list: This, stream: &[u64], uav: &AtomicBool, carry: &Mutex<Option<Box<Carry>>>, left: impl Fn() -> bool) -> (u64, bool) {
     let (mut i, mut calls, mut closed) = (0, 0, false);
     let mut skip = left();
     let (profile, dedup) = (crate::loop2::thin_ops(), crate::loop2::uav_dedup());
     let (state_dedup, mut cache) = (crate::loop2::state_dedup(), StateCache::default());
+    let heaps_on = crate::loop8b::heaps_dedup();
     // `VICTORY_ROOT_DEDUP=1`: a call that sets what the call before it on the same place set is
     // left out (counted too with the profile on). The memory of it is the thread's, kept
     // between streams so that it allocates nothing once warm; it starts empty each stream.
     let root_on = crate::loop6::root_dedup();
     let root_count = root_on || crate::loop6::profile();
     let mut roots = if root_count { ROOTS.take() } else { RootCache::default() };
-    if root_count {
+    // `VICTORY_CARRY_CACHES=1` (loop 8b): the memories of the stream before, of this recording, go on.
+    let persist = crate::loop8b::carry() && (state_dedup || root_count || heaps_on);
+    let mut carried: Option<Box<Carry>> = (persist || heaps_on).then(|| {
+        let had = if persist { held(carry).take() } else { None };
+        if persist {
+            crate::loop8b::stream(had.is_some());
+        }
+        let mut c = had.unwrap_or_default();
+        if persist {
+            cache = std::mem::take(&mut c.cache);
+            roots = std::mem::take(&mut c.roots);
+        }
+        c
+    });
+    if root_count && !persist {
         roots.forget();
     }
+    let (mut heaps_seen, mut heaps_left) = (0u64, 0u64);
     // Counted here and added up when the stream ends: an atomic that every translating thread
     // adds to, at every call, is a cache line they fight for.
     let (mut uav_asked, mut uav_again, mut uav_left, mut state_seen, mut state_left, mut root_seen, mut root_left) =
@@ -779,6 +798,20 @@ fn translate(list: This, stream: &[u64], uav: &AtomicBool, left: impl Fn() -> bo
             if repeats {
                 state_left += 1;
                 continue;
+            }
+        }
+        if heaps_on {
+            let memo = carried.as_mut().map(|c| &mut c.heaps);
+            match (op, memo) {
+                (HEAPS, Some(memo)) if !skip => {
+                    heaps_seen += 1;
+                    if memo.repeats(w) {
+                        heaps_left += 1;
+                        continue;
+                    }
+                }
+                (RESET | CLOSE, Some(memo)) => memo.forget(),
+                _ => {}
             }
         }
         if root_count && !(skip && op != CLOSE && op != RESET) {
@@ -906,13 +939,26 @@ fn translate(list: This, stream: &[u64], uav: &AtomicBool, left: impl Fn() -> bo
             total.fetch_add(n, Relaxed);
         }
     }
+    crate::loop8b::heaps(heaps_seen, heaps_left);
     crate::loop6::add_calls(&kinds);
     crate::loop6::flush_local();
     crate::draw::flush_tally();
-    if root_count {
+    if persist && let Some(mut c) = carried.take() {
+        c.cache = cache;
+        c.roots = roots;
+        *held(carry) = Some(c);
+    } else if root_count {
         ROOTS.set(roots);
     }
     (calls, closed)
+}
+
+/// What a translation remembers from one stream of a recording to the next (`VICTORY_CARRY_CACHES`).
+#[derive(Default)]
+pub(super) struct Carry {
+    roots: RootCache,
+    cache: StateCache,
+    heaps: crate::loop8b::HeapsMemo,
 }
 
 thread_local! {
@@ -1432,6 +1478,35 @@ mod tests {
             assert_eq!(full, thin, "seed {seed}, at the end");
         }
         assert!(left_out > 1000 && made > 1000, "the streams repeat a good deal and also differ ({left_out} {made})");
+    }
+
+    /// `VICTORY_CARRY_CACHES`: a recording cut into streams and translated with the memory carried
+    /// leaves out exactly what one long stream leaves out; without it, fewer.
+    #[test]
+    fn carried_memory_leaves_out_what_one_stream_does() {
+        for seed in 1..60u64 {
+            let all = calls(seed * 0x9E37_79B9, 600);
+            let run = |cut: usize, carried: bool| {
+                let (mut roots, mut state) = (RootCache::default(), StateCache::default());
+                let mut left = Vec::new();
+                for (i, (op, w)) in all.iter().enumerate() {
+                    if i % cut == 0 && !carried {
+                        roots.forget();
+                        state = StateCache::default();
+                    }
+                    let was = (roots.step(*op, w) == Some(true), state.repeats(*op, w));
+                    if *op == RESET || *op == CLOSE {
+                        roots.forget();
+                    }
+                    left.push(was);
+                }
+                left
+            };
+            let whole = run(usize::MAX, true);
+            assert_eq!(run(37, true), whole, "seed {seed}");
+            let count = |v: &[(bool, bool)]| v.iter().filter(|x| x.0 || x.1).count();
+            assert!(count(&run(37, false)) <= count(&whole));
+        }
     }
 
     #[test]

@@ -1,0 +1,71 @@
+{
+ "version": 1,
+ "note": "Options of loop 8b (docs/notes-loop8b.md): fewer calls made by the list translator. Same schema as options-loop6.json. Defaults off. The launcher must load this file. All need the rebuilt freak-play.exe (loop 8b code). None changes the shader cache.",
+ "options": [
+  {
+   "id": "carry_caches",
+   "tab": "performance",
+   "group": "cpu",
+   "suggested_group": "cpu",
+   "hardware": "any",
+   "label": "Translator: remember repeats across the pieces of a list",
+   "help": "What it does: the game's lists are cut into pieces of about 1000 words that are translated one after the other, and ROOT_DEDUP and STATE_DEDUP forgot what was set at the start of every piece, so the first call of each place in each piece was always made even if it set what the piece before had set. With 1 the memory goes on from piece to piece of the same list, as if the list were one piece. Nothing new is skipped by rule: only what those two options already skip inside a piece. Gain: fewer calls made per frame and a little less translator time; not measured (the log line 'streams translated per frame' shows how many pieces began with the memory of the one before). Risk: low-medium (it is the same reasoning as ROOT_DEDUP, over a longer stretch; tested on a model, not on the card). When to use: together with VICTORY_ROOT_DEDUP and/or VICTORY_STATE_DEDUP, which it needs to have any effect. Needs the rebuilt freak-play.exe (loop 8b code).",
+   "kind": "toggle",
+   "name": "VICTORY_CARRY_CACHES",
+   "default": "",
+   "values": [
+    {
+     "value": "",
+     "label": "Off (default)"
+    },
+    {
+     "value": "1",
+     "label": "On"
+    }
+   ],
+   "presets": {
+    "low": "",
+    "medium": "",
+    "high": ""
+   },
+   "effect": "cpu",
+   "risk": "experimental",
+   "level": "advanced",
+   "requires": "root_dedup",
+   "shader_cache": false
+  }
+  ,
+  {
+   "id": "heaps_dedup",
+   "tab": "performance",
+   "group": "cpu",
+   "suggested_group": "cpu",
+   "hardware": "any",
+   "label": "Translator: skip a repeated descriptor-heap bind",
+   "help": "What it does: a title call that binds the descriptor heaps to the very heaps the call before it bound (nothing reset the list between) is not made. The draw state's heaps are written only by that call, so the state stays the same; the one difference is a view heap the host lent to a list without one stays lent instead of being given back and lent again. Gain: one call less per repeat and no second SetDescriptorHeaps on the host list after it; the log line 'descriptor heap calls per frame' shows how many repeats there are, not measured and probably small. Risk: low-medium. When to use: with the other translator options of this group, to see if the log line shows repeats. Needs the rebuilt freak-play.exe (loop 8b code).",
+   "kind": "toggle",
+   "name": "VICTORY_HEAPS_DEDUP",
+   "default": "",
+   "values": [
+    {
+     "value": "",
+     "label": "Off (default)"
+    },
+    {
+     "value": "1",
+     "label": "On"
+    }
+   ],
+   "presets": {
+    "low": "",
+    "medium": "",
+    "high": ""
+   },
+   "effect": "cpu",
+   "risk": "experimental",
+   "level": "advanced",
+   "requires": "",
+   "shader_cache": false
+  }
+ ]
+}
