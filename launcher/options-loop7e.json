@@ -1,0 +1,50 @@
+{
+ "version": 1,
+ "note": "Options of loop 7e (docs/notes-loop7e.md): black ground, texture pass pacing and order. Same schema as options-loop7c.json. Defaults off. All need the rebuilt freak-play.exe (loop 7e code). None changes the shader cache.",
+ "options": [
+  {
+   "id": "texture_look_adapt",
+   "tab": "graphics",
+   "group": "advanced",
+   "suggested_group": "advanced",
+   "hardware": "any",
+   "label": "Look again at waiting textures within 1.5 s",
+   "help": "What it does: a texture slot whose memory is not mapped yet is looked at again after 1, 2, 4... frames, at most 256 frames by default (30-50 s at 5-9 fps), so ground textures can stay black long after their memory arrived. With 1 the longest wait is 1.5 s of the clock (VICTORY_TEXTURE_LOOK_MS=<ms>, if set, wins). Gain: black road or sand should fill sooner; not measured. Cost: more looks (cheap queries) at slots still unmapped. Risk: low. When to use: black ground that fills only after a long wait. Needs the rebuilt freak-play.exe (loop 7e code). Cause is a hypothesis from reading the code.",
+   "kind": "toggle",
+   "name": "VICTORY_TEXTURE_LOOK_ADAPT",
+   "default": "",
+   "values": [
+    {"value": "", "label": "Off (default)"},
+    {"value": "1", "label": "On"}
+   ],
+   "presets": {"low": "", "medium": "", "high": ""},
+   "effect": "quality",
+   "risk": "low",
+   "level": "advanced",
+   "requires": "",
+   "shader_cache": false
+  },
+  {
+   "id": "due_order",
+   "tab": "graphics",
+   "group": "advanced",
+   "suggested_group": "advanced",
+   "hardware": "any",
+   "label": "Serve small textures first, keep a share for big ones",
+   "help": "What it does: the pass that uploads textures picked by index serves due slots newest first, with some of the oldest; it ignores size, so one big texture can cross the per-frame byte cap and end the pass before small ones (low mips, props) were shown. With 1 the slots are ordered by size class (small first) and one big slot (terrain, road, sand; over VICTORY_DUE_SMALL_KB, 1024) is served after every VICTORY_DUE_SHARE (3) small ones, so none starves. Gain: more slots shown per pass under the byte cap; not measured. Cost: one view-table read per due slot (up to 4096) per pass. Risk: low-medium (order only; big textures may arrive a little later). When to use: black ground or missing textures while the pass is capped by bytes. Needs the rebuilt freak-play.exe (loop 7e code). Cause is a hypothesis from reading the code.",
+   "kind": "toggle",
+   "name": "VICTORY_DUE_ORDER",
+   "default": "",
+   "values": [
+    {"value": "", "label": "Off (default)"},
+    {"value": "1", "label": "On"}
+   ],
+   "presets": {"low": "", "medium": "", "high": ""},
+   "effect": "quality",
+   "risk": "medium",
+   "level": "advanced",
+   "requires": "",
+   "shader_cache": false
+  }
+ ]
+}

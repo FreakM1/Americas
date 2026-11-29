@@ -3077,6 +3077,26 @@ impl State {
                 }
             }
         }
+        // `VICTORY_DUE_ORDER=1` (loop 7e; off: the queue's order): small
+        // first levels (low mips, props) are served before big ones, with a
+        // share of the pass kept for the big ones (terrain, highway, sand) so
+        // that none starves; one big upload that crosses the byte cap no
+        // longer ends the pass before the small ones were shown.
+        if due_order() && !baking && due.len() > 1 {
+            let sizes: Vec<u64> = due
+                .iter()
+                .map(|&(index, _)| match heap.handle(index).and_then(crate::descriptor::view) {
+                    Some(View::Placed(false, resource, desc)) => {
+                        crate::resource::placed_bytes_from(&resource, crate::resource::first_mip(&desc)).unwrap_or(0)
+                    }
+                    _ => 0,
+                })
+                .collect();
+            let (small, share) = due_order_params();
+            let permutation = crate::descriptor::host::priority_permutation(&sizes, small, share);
+            due = permutation.iter().map(|&i| due[i]).collect();
+            known = permutation.iter().map(|&i| known[i]).collect();
+        }
         HEAP_TEXTURES_WAITING.store(census[0], Ordering::Relaxed);
         for (count, now) in HEAP_TEXTURES_QUEUE.iter().zip(census) {
             count.store(now, Ordering::Relaxed);
@@ -5717,6 +5737,26 @@ pub(crate) fn depth_bounds(list: &HostList, min: f32, max: f32) {
     }
 }
 
+/// Whether the due textures are served by size
+/// ([`crate::descriptor::host::priority_permutation`], `VICTORY_DUE_ORDER=1`;
+/// off: in the queue's order).
+fn due_order() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| crate::switch::on("VICTORY_DUE_ORDER"))
+}
+
+/// The size under which a first level is small (`VICTORY_DUE_SMALL_KB`, 1024
+/// KiB), and how many small slots are served between two big ones
+/// (`VICTORY_DUE_SHARE`, 3).
+fn due_order_params() -> (u64, usize) {
+    static P: std::sync::OnceLock<(u64, usize)> = std::sync::OnceLock::new();
+    *P.get_or_init(|| {
+        let kb = std::env::var("VICTORY_DUE_SMALL_KB").ok().and_then(|v| v.trim().parse::<u64>().ok()).unwrap_or(1024);
+        let share = std::env::var("VICTORY_DUE_SHARE").ok().and_then(|v| v.trim().parse::<usize>().ok()).unwrap_or(3);
+        (kb.saturating_mul(1024), share.max(1))
+    })
+}
+
 /// The longest wait, in milliseconds, between two looks at a texture slot
 /// whose memory is not there yet (`VICTORY_TEXTURE_LOOK_MS`; unset: about
 /// four seconds counted in passes, as before). The looks back off 1, 2, 4,
@@ -5726,7 +5766,13 @@ pub(crate) fn depth_bounds(list: &HostList, min: f32, max: f32) {
 fn look_ms() -> Option<u64> {
     static MS: std::sync::OnceLock<Option<u64>> = std::sync::OnceLock::new();
     *MS.get_or_init(|| {
-        let ms = std::env::var("VICTORY_TEXTURE_LOOK_MS").ok()?.trim().parse::<u64>().ok().filter(|&ms| ms > 0)?;
+        let ms = match std::env::var("VICTORY_TEXTURE_LOOK_MS").ok().and_then(|v| v.trim().parse::<u64>().ok()).filter(|&ms| ms > 0) {
+            Some(ms) => ms,
+            // `VICTORY_TEXTURE_LOOK_ADAPT=1` (loop 7e): the cap by the clock,
+            // 1.5 s, instead of up to 256 frames (30-50 s at 5-9 fps).
+            None if crate::switch::on("VICTORY_TEXTURE_LOOK_ADAPT") => 1500,
+            None => return None,
+        };
         tracing::info!(ms, "texture slots waiting for their memory are looked at at least this often (VICTORY_TEXTURE_LOOK_MS)");
         Some(ms)
     })

@@ -1354,6 +1354,29 @@ impl Due {
     }
 }
 
+/// The order in which to serve `sizes` (bytes of each due slot's first level,
+/// in the queue's order), as indices (`VICTORY_DUE_ORDER=1`, see
+/// `Pass` in `draw.rs`): the slots of at most `small` bytes go first, the
+/// smallest size class first (classes are powers of two, so the queue's order
+/// holds within one: its newest-first and its share of the oldest); a big
+/// slot is served after each `share` small ones, so none starves behind
+/// them, and when one kind is used up the other follows. A permutation: every
+/// index once.
+pub(crate) fn priority_permutation(sizes: &[u64], small: u64, share: usize) -> Vec<usize> {
+    let share = share.max(1);
+    let mut little: Vec<usize> = (0..sizes.len()).filter(|&i| sizes[i] <= small).collect();
+    let big: Vec<usize> = (0..sizes.len()).filter(|&i| sizes[i] > small).collect();
+    // (A stable sort: the same class keeps the queue's order.)
+    little.sort_by_key(|&i| 64 - sizes[i].leading_zeros());
+    let (mut l, mut b) = (little.into_iter().peekable(), big.into_iter().peekable());
+    let mut order = Vec::with_capacity(sizes.len());
+    while l.peek().is_some() || b.peek().is_some() {
+        order.extend(l.by_ref().take(share));
+        order.extend(b.next());
+    }
+    order
+}
+
 /// Whether the due slots are ordered after the queue's lock is let go
 /// (`VICTORY_QUEUE_DUE_OUTSIDE=1`; off: under it, as before).
 fn due_outside() -> bool {
@@ -3161,7 +3184,7 @@ impl HostHeap {
                 views.made.clear();
             }
             let twins = self.twins.get(index as usize).is_some();
-            if !views.made.contains_key(&words) {
+            if views.made.get(&words).is_none() {
                 let view = super::view_at(words[1], words[2])?;
                 let at = 2 * views.made.len() as u32;
                 // (A constant buffer's bytes are copied for each draw.)
@@ -3179,7 +3202,9 @@ impl HostHeap {
                 };
                 views.made.insert(words, ListView { view, at, twin, stride_word, kept, listed });
             }
-            let made = &views.made[&words];
+            // One look in the table on a hit (it was two: `contains_key`,
+            // then an index).
+            let made = views.made.get(&words)?;
             self.copy_from(index, views.slot(made.at));
             if made.twin && twins {
                 self.copy_from(self.raw + index, views.slot(made.at + 1));
@@ -3188,7 +3213,7 @@ impl HostHeap {
                 self.clear_twin(index);
             }
             self.write_stride(index, made.stride_word);
-            self.keep(index, made.kept.clone());
+            self.keep_ref(index, &made.kept);
             Some(made.listed)
         })
     }
@@ -3243,6 +3268,23 @@ impl HostHeap {
             null_buffer_view(self.at(self.raw + index));
             self.put(self.raw + index);
         }
+    }
+
+    /// As [`HostHeap::keep`], from a reference: the resource is cloned (a
+    /// reference count taken and given back) only if the slot did not hold
+    /// it already, which is nearly always the case for a list's views.
+    fn keep_ref(&self, index: u32, resource: &Option<ID3D12Resource>) {
+        let Some(slot) = self.kept.get(index as usize) else {
+            return;
+        };
+        {
+            use windows::core::Interface;
+            let slot = slot.lock().unwrap_or_else(|e| e.into_inner());
+            if slot.as_ref().map(Interface::as_raw) == resource.as_ref().map(Interface::as_raw) {
+                return;
+            }
+        }
+        self.keep(index, resource.clone());
     }
 
     /// Slot `index` now views `resource` (or nothing of the host's).
@@ -5404,6 +5446,27 @@ fn null_view(at: D3D12_CPU_DESCRIPTOR_HANDLE) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The size order is a permutation, serves small classes first and lets
+    /// a big slot in after every `share` small ones.
+    #[test]
+    fn priority_order_is_a_permutation_with_a_share_for_big_slots() {
+        const MB: u64 = 1 << 20;
+        // small, big, small, small, big, tiny, small, big
+        let sizes = [100_000, 8 * MB, 300_000, 50_000, 16 * MB, 4_000, 900_000, 4 * MB];
+        let order = priority_permutation(&sizes, MB, 2);
+        let mut sorted = order.clone();
+        sorted.sort_unstable();
+        assert_eq!(sorted, (0..sizes.len()).collect::<Vec<_>>());
+        // smalls by class (tiny 5, 50k 3, 100k 0, 300k 2, 900k 6), a big (queue order) after every two
+        assert_eq!(order, [5, 3, 1, 0, 2, 4, 6, 7]);
+        // Nothing small: the queue's order; nothing big: by class.
+        assert_eq!(priority_permutation(&[3 * MB, 2 * MB], MB, 3), [0, 1]);
+        assert_eq!(priority_permutation(&[], MB, 3), Vec::<usize>::new());
+        // One big slot is never behind more than `share` small ones.
+        let many: Vec<u64> = (0..50).map(|i| if i == 40 { 9 * MB } else { 1000 }).collect();
+        assert!(priority_permutation(&many, MB, 3).iter().position(|&i| i == 40).unwrap() <= 3);
+    }
 
     /// A view of a host copy that begins at a later level shows the same
     /// levels of it.
