@@ -29,7 +29,12 @@ const ALLOWED_NAMES: &[&str] = &[
 ];
 
 /// Paths explicitly exempted, with a reason. Keep this empty if at all possible.
-const EXCEPTIONS: &[(&str, &str)] = &[(
+const EXCEPTIONS: &[(&str, &str)] = &[
+    (
+        "bin/freak-play.exe",
+        "our own emulator build (tools/Build-Release.cmd), shipped so the installer works without a Rust toolchain; it contains no game data (owner's decision, 2026-11-29; docs/asset-policy.md)",
+    ),
+    (
     "crates/victory-formats/src/bcpack-tables.bin",
     "the BCPack format's constant tables: nothing decodes without them and they cannot be derived (owner's decision, 2026-11-23; docs/asset-policy.md)",
 )];

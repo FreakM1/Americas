@@ -58,3 +58,9 @@ user's dump), `test_titles`, and `cache_dir` for everything derived
 A follow-up commit is not enough. Rewrite history
 (`git filter-repo --path <file> --invert-paths`), force-push, and have
 everyone re-clone.
+
+## Second exception: our own emulator build
+
+in/freak-play.exe is the emulator built from THIS repository by 	ools/Build-Release.cmd (personal paths removed with
+--remap-path-prefix). It is our own code, contains nothing of the game, and is committed so the installer works without a Rust
+toolchain (owner's decision, 2026-11-29). Its SHA-256 is in 	ools/release-hash.txt. Nothing else executable is accepted.

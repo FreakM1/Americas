@@ -136,10 +136,10 @@ target/
 /codec-d*/
 /victory-3d-rtx-pareto-residency.exe*
 /bin/*
+!/bin/freak-play.exe
 # The single runtime binary built from this source (play build). It is the
 # one allowed executable; see the exception in xtask/src/policy.rs.
-# (bin/freak-play.exe is NOT committed: it embeds the build machine user path in panic
-# strings. Rebuild with RUSTFLAGS="--remap-path-prefix=%USERPROFILE%=~" and publish it as a release asset.)
+# bin/freak-play.exe IS committed (our own GPL emulator build, made by tools/Build-Release.cmd with personal paths removed).
 # Nvidia Streamline DLLs: redistribution depends on the SDK licence; not shipped.
 /bin/streamline/
 
@@ -161,3 +161,7 @@ target/
 
 # Built locally by Install-Freakshow.ps1 from tools/Play-Freak.cs (no binaries in the repository)
 /Play-Freak.exe
+
+# Shareable exe built by tools/Build-Release.cmd (uploaded as a GitHub Release file, never committed)
+/release/
+/target-release/

@@ -129,8 +129,12 @@ The PC icon tools in `iconicpink-blue\` (or `pc-buttons\mod\`) are **third-party
 
 ## Install (desktop shortcut)
 
-1. Put this whole `freakshow` folder INSIDE your own complete game folder, next to `game_scarlett_master.exe`.
+1. Download this repository (green **Code** button, then **Download ZIP**, or `git clone`) and unzip it.
+2. Put the whole `freakshow` folder INSIDE your own complete game folder, next to `game_scarlett_master.exe`.
    Freakshow contains no game file; you need your own copy of the game.
-2. Double-click `Install-Freakshow.cmd`. It builds `Play-Freak.exe` from `tools\Play-Freak.cs` (with the C# compiler
-   that ships with Windows), copies it next to the game files and creates the "GTA 6" shortcut on your desktop.
-3. Open "GTA 6". `Install-Freakshow.cmd -Uninstall` removes the shortcut and the built exe (the game is never touched).
+3. Double-click `Install-Freakshow.cmd`. It checks your game folder, builds `Play-Freak.exe` from `tools\Play-Freak.cs`
+   (with the C# compiler that ships with Windows), copies it next to the game files and creates the "GTA 6" shortcut on your desktop.
+   `bin\freak-play.exe` (the emulator, built from this source) is already included; its SHA-256 is in `tools\release-hash.txt`.
+4. Open "GTA 6" from the desktop. The start screen appears first; the shaders are prepared with a progress bar before the game starts.
+
+`Install-Freakshow.cmd -Uninstall` removes the shortcut and the built exe (the game is never touched).

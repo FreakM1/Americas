@@ -46,10 +46,44 @@ if ($missing.Count -gt 0) {
     Write-Host 'The shortcut is still created, but the game will not start until your game folder is complete.'
 }
 if (-not (Test-Path -LiteralPath (Join-Path $root 'Play-Freak.cmd'))) { Write-Host 'ERROR: Play-Freak.cmd is missing from this folder.'; exit 2 }
-if (-not (Test-Path -LiteralPath (Join-Path $root 'bin\freak-play.exe'))) {
-    Write-Host 'NOTE: bin\freak-play.exe is not here yet. Build it first (tools\Build-Native.cmd) or copy it into bin\. The shortcut is still created.'
-}
 
+# 1b. EMULATOR EXE (bin\freak-play.exe): use it if present; otherwise download the shared release (SHA-256 checked) or build it
+$emu = Join-Path $root 'bin\freak-play.exe'
+if (-not (Test-Path -LiteralPath $emu)) {
+    $hashFile = Join-Path $here 'release-hash.txt'
+    $url = 'https://github.com/FreakM1/Americas/releases/latest/download/freak-play.exe'
+    $want = ''
+    if (Test-Path -LiteralPath $hashFile) { $want = ((Get-Content -LiteralPath $hashFile -TotalCount 1) -replace '\s', '').ToLower() }
+    $done = $false
+    if ($want -match '^[0-9a-f]{64}$') {
+        Say "bin\freak-play.exe is missing. Downloading the released build:`n  $url"
+        try {
+            [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+            $tmpExe = Join-Path $env:TEMP 'freak-play-download.exe'
+            Invoke-WebRequest -Uri $url -OutFile $tmpExe -UseBasicParsing
+            $got = (Get-FileHash -Algorithm SHA256 -LiteralPath $tmpExe).Hash.ToLower()
+            if ($got -eq $want) {
+                New-Item -ItemType Directory -Force (Join-Path $root 'bin') | Out-Null
+                Move-Item -LiteralPath $tmpExe -Destination $emu -Force
+                Say 'Downloaded and verified bin\freak-play.exe (SHA-256 matches).'
+                $done = $true
+            } else {
+                Remove-Item -LiteralPath $tmpExe -Force
+                Write-Host "WARNING: the downloaded file does not match the expected SHA-256 and was deleted (expected $want, got $got)."
+            }
+        } catch { Write-Host "WARNING: could not download the build: $($_.Exception.Message)" }
+    }
+    if (-not $done -and (Get-Command cargo -ErrorAction SilentlyContinue)) {
+        Say 'Rust (cargo) found: building the emulator from source (a few minutes)...'
+        & cmd /c "`"$(Join-Path $here 'Build-Release.cmd')`""
+        $built = Join-Path $root 'release\freak-play.exe'
+        if (Test-Path -LiteralPath $built) { New-Item -ItemType Directory -Force (Join-Path $root 'bin') | Out-Null; Copy-Item -LiteralPath $built -Destination $emu -Force; $done = $true }
+    }
+    if (-not $done) {
+        Write-Host 'NOTE: bin\freak-play.exe is still missing. Download freak-play.exe from the project Releases page into the bin folder,'
+        Write-Host '      or install Rust and run tools\Build-Release.cmd. The shortcut is still created.'
+    }
+}
 # 2. build Play-Freak.exe
 $csc = Join-Path $env:windir 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
 if (-not (Test-Path -LiteralPath $csc)) { $csc = Join-Path $env:windir 'Microsoft.NET\Framework\v4.0.30319\csc.exe' }
