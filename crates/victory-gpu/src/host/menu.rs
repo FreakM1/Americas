@@ -57,6 +57,7 @@ const FPS_LINE: &str = "VICTORY_FPS_LINE";
 const PANEL: &str = "VICTORY_PANEL";
 const MNK: &str = "VICTORY_MNK";
 const CONSOLE: &str = file::CONSOLE;
+const TEXTURE_SHARE: &str = "VICTORY_TEXTURE_SHARE";
 
 /// One value of a row: its label and what it sets in each of the row's variables (`""`: remove it).
 struct Choice {
@@ -135,6 +136,9 @@ const ITEMS: &[Item] = &[
         about: ["VICTORY_RENDER_SCALE: THE SCENE SIZE AS A SHARE OF THE", "PICTURE, WITH OUR UPSCALER. 1.0 CLOSES THE GAME ON SERIES S,", "SO IT IS NOT OFFERED. APPLIES AT THE NEXT START."] },
     Item { label: "DLSS MODEL", vars: &[], choices: &[], live: false, only: Only::Always,
         about: ["NOT IMPLEMENTED: THERE IS NO DLSS TO PICK A MODEL FOR.", "NOTHING HERE CHANGES OR SAVES ANYTHING.", ""] },
+    Item { label: "TEXTURES", vars: &[TEXTURE_SHARE],
+        choices: &[ch!("100% (ALL)"; ""), ch!("75%"; "75"), ch!("50%"; "50"), ch!("25%"; "25")], live: true, only: Only::Always,
+        about: ["VICTORY_TEXTURE_SHARE: HOW MUCH OF THE CARD ROOM THE TITLE", "TEXTURES MAY FILL. THE REST GET NONE (GRAY), SAVING VRAM.", "NEW TEXTURES AT ONCE; THE ONES MADE GO WITH TIME."] },
     Item { label: "LIGHT ESTIMATE", vars: &["VICTORY_AMBIENT"], choices: &[ch!("0.8"; "0.8"), ch!("1"; "1"), ch!("0.5"; "0.5"), ch!("OFF"; "")], live: false, only: Only::Always,
         about: ["VICTORY_AMBIENT: THE ESTIMATE OF INDIRECT LIGHT.", "OFF REMOVES IT, EVEN A FLAT LIGHT OF THE START SCREEN.", "APPLIES AT THE NEXT START."] },
     Item { label: "REFLECTION ESTIMATE", vars: &["VICTORY_AMBIENT_SPECULAR"], choices: ON_OFF, live: false, only: Only::Always,
@@ -594,6 +598,7 @@ impl Menu {
             FPS_LINE => panel::set_line(value == "1"),
             PANEL => panel::set_panel(value == "1"),
             MNK => crate::set_mnk(value != "0"),
+            TEXTURE_SHARE => crate::resource::set_texture_share(value),
             _ => {}
         }
     }
@@ -634,6 +639,14 @@ impl Menu {
                 PANEL => if panel::panel_on() { "1" } else { "" },
                 FPS_LINE => if panel::line_on() { "1" } else { "" },
                 MNK => if crate::mnk_on() { "" } else { "0" },
+                // The level in use (the menu's own changes and RESET set it); not the file's.
+                TEXTURE_SHARE => match crate::resource::texture_share() {
+                    100 => "",
+                    75 => "75",
+                    50 => "50",
+                    25 => "25",
+                    _ => continue,
+                },
                 _ => continue,
             };
             self.cur[i] = item.choices.iter().position(|c| c.set[0] == value);
@@ -1093,6 +1106,38 @@ mod tests {
         for key in file::KEYS {
             assert!(ITEMS.iter().any(|i| i.vars.contains(key)), "{key} belongs to no row");
         }
+    }
+
+    #[test]
+    fn the_textures_row_has_four_levels_saves_them_and_is_live() {
+        let dir = tempfile::tempdir().unwrap();
+        let _g = GLOBALS.lock().unwrap_or_else(|e| e.into_inner());
+        let mut m = menu(dir.path(), &no_env);
+        let row = at(TEXTURE_SHARE);
+        let item = &ITEMS[row];
+        assert!(item.live && item.label == "TEXTURES");
+        let labels: Vec<&str> = item.choices.iter().map(|c| c.label).collect();
+        assert_eq!(labels, ["100% (ALL)", "75%", "50%", "25%"]);
+        assert_eq!(m.cur[row], Some(0), "nothing set is 100%");
+        m.change(row, 1);
+        assert_eq!(m.shown_value(row), "75%");
+        assert_eq!(crate::resource::texture_share(), 75);
+        assert_eq!(m.note, "SAVED. ON NOW");
+        m.change(row, 1);
+        m.change(row, 1);
+        assert_eq!(crate::resource::texture_share(), 25);
+        let saved = file::read(&dir.path().join("menu-settings.txt"));
+        assert_eq!(saved, vec![(TEXTURE_SHARE.to_owned(), "25".to_owned())]);
+        // Back to 100%: an empty value, and the share is all of them again.
+        m.change(row, 1);
+        assert_eq!(crate::resource::texture_share(), 100);
+        let saved = file::read(&dir.path().join("menu-settings.txt"));
+        assert_eq!(saved, vec![(TEXTURE_SHARE.to_owned(), String::new())]);
+        // A start with 50 saved shows 50%.
+        let env = |v: &str| if v == TEXTURE_SHARE { "50".to_owned() } else { String::new() };
+        let m2 = menu(dir.path(), &env);
+        assert_eq!(m2.shown_value(row), "50%");
+        crate::resource::set_texture_share("");
     }
 
     #[test]

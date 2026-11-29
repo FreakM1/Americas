@@ -26,6 +26,45 @@
                         "level":  "basic",
                         "requires":  "",
                         "shader_cache":  false
+                    },
+                    {
+                        "id":  "texture_share",
+                        "tab":  "graphics",
+                        "group":  "memory",
+                        "order":  40,
+                        "label":  "Textures (share of the card room)",
+                        "help":  "What it does: the F1 menu row TEXTURES. The share of the card's texture room (the VRAM for textures line) that the game's textures may fill: 100% (default) = all of them, 75%, 50% or 25%. The textures past that share get no copy on the card (saves VRAM, upload work and descriptor work) and show a neutral mid-gray instead of black. Written as VICTORY_TEXTURE_SHARE (nothing for 100%). In the game the F1 menu applies it at once to textures made from then on; textures already made are let go as they go unused. Use when: the card is out of room (about 9,700 textures want 7.2 GB on a 6.95 GB budget) and the game stutters or loads slowly. Expect gray surfaces below 100%.",
+                        "kind":  "choice",
+                        "name":  "VICTORY_TEXTURE_SHARE",
+                        "default":  "",
+                        "values":  [
+                                       {
+                                           "value":  "",
+                                           "label":  "100% (all, default)"
+                                       },
+                                       {
+                                           "value":  "75",
+                                           "label":  "75%"
+                                       },
+                                       {
+                                           "value":  "50",
+                                           "label":  "50%"
+                                       },
+                                       {
+                                           "value":  "25",
+                                           "label":  "25%"
+                                       }
+                                   ],
+                        "presets":  {
+                                        "low":  "",
+                                        "medium":  "",
+                                        "high":  ""
+                                    },
+                        "effect":  "memory",
+                        "risk":  "needs-test",
+                        "level":  "basic",
+                        "requires":  "",
+                        "shader_cache":  false
                     }
                 ],
     "menu":  {
@@ -49,7 +88,8 @@
                               "VICTORY_BVH_BUILDER",
                               "VICTORY_WATER_SKIP",
                               "VICTORY_LEAVE_OUT",
-                              "VICTORY_EARLY_DEPTH"
+                              "VICTORY_EARLY_DEPTH",
+                              "VICTORY_TEXTURE_SHARE"
                           ],
                  "switch_keys":  [
                                      "VICTORY_FPS_LINE",
@@ -83,7 +123,8 @@
                                     "VICTORY_BVH_BUILDER":  "bvh_builder",
                                     "VICTORY_WATER_SKIP":  "water_skip",
                                     "VICTORY_LEAVE_OUT":  "leave_out",
-                                    "VICTORY_EARLY_DEPTH":  "early_depth"
+                                    "VICTORY_EARLY_DEPTH":  "early_depth",
+                                   "VICTORY_TEXTURE_SHARE":  "texture_share"
                                 },
                  "rows":  [
                               {
@@ -514,6 +555,56 @@
                                                   "dlss_model"
                                               ],
                                   "tip":  "NOT IMPLEMENTED: there is no DLSS to pick a model for. Nothing here changes or saves anything."
+                              },
+                              {
+                                  "label":  "TEXTURES",
+                                  "live":  true,
+                                  "only":  "",
+                                  "options":  [
+                                                  "texture_share"
+                                              ],
+                                  "vars":  [
+                                               "VICTORY_TEXTURE_SHARE"
+                                           ],
+                                  "choices":  [
+                                                  {
+                                                      "label":  "100% (ALL)",
+                                                      "menu":  {
+                                                                   "VICTORY_TEXTURE_SHARE":  ""
+                                                               },
+                                                      "set":  {
+                                                                  "texture_share":  ""
+                                                              }
+                                                  },
+                                                  {
+                                                      "label":  "75%",
+                                                      "menu":  {
+                                                                   "VICTORY_TEXTURE_SHARE":  "75"
+                                                               },
+                                                      "set":  {
+                                                                  "texture_share":  "75"
+                                                              }
+                                                  },
+                                                  {
+                                                      "label":  "50%",
+                                                      "menu":  {
+                                                                   "VICTORY_TEXTURE_SHARE":  "50"
+                                                               },
+                                                      "set":  {
+                                                                  "texture_share":  "50"
+                                                              }
+                                                  },
+                                                  {
+                                                      "label":  "25%",
+                                                      "menu":  {
+                                                                   "VICTORY_TEXTURE_SHARE":  "25"
+                                                               },
+                                                      "set":  {
+                                                                  "texture_share":  "25"
+                                                              }
+                                                  }
+                                              ],
+                                  "tip":  "VICTORY_TEXTURE_SHARE: how much of the card room the title textures may fill. The rest get none (gray), saving VRAM. New textures at once; the ones already made go with time."
                               },
                               {
                                   "label":  "LIGHT ESTIMATE",

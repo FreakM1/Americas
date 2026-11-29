@@ -284,18 +284,18 @@ Aliases: performance=low, balanced=medium, quality=high, ultra=very_high (`-Head
 ## In-game F1 menu: the F1 MENU tab and the synchronisation rule (round 7 + 8)
 The game's F1 menu (`crates/victory-gpu/src/host/menu.rs`) saves each choice at once in `%LOCALAPPDATA%\VIctory\menu-settings.txt` (`VICTORY_MENU_FILE` names another file):
 lines `KEY=value`, `#` comments, **an empty value means "remove this variable"**. The emulator applies the lines over the process environment at the start, AFTER `launcher-env.cmd` and the
-defaults of `Play-Freak.cmd` (so: **values of the game = launcher-env.cmd + the file**), only the 20 keys of `victory_gpu::menu_settings::KEYS` (`options-menu.json` `menu.keys` lists the same 20):
-`VICTORY_FRAME_INTERVAL_MS/_US, FPS_LINE, PANEL, FULLSCREEN, MOUSE_CAPTURE, MNK, IME_ENGLISH, MENU_CONSOLE, NATIVE_1440P, RENDER_1080P, RENDER_SCALE, OWN_UPSCALER, AMBIENT, AMBIENT_SPECULAR, AMBIENT_AIR, BVH_BUILDER, WATER_SKIP, LEAVE_OUT, EARLY_DEPTH`.
+defaults of `Play-Freak.cmd` (so: **values of the game = launcher-env.cmd + the file**), only the 21 keys of `victory_gpu::menu_settings::KEYS` (`options-menu.json` `menu.keys` lists the same 21):
+`VICTORY_FRAME_INTERVAL_MS/_US, FPS_LINE, PANEL, FULLSCREEN, MOUSE_CAPTURE, MNK, IME_ENGLISH, MENU_CONSOLE, NATIVE_1440P, RENDER_1080P, RENDER_SCALE, OWN_UPSCALER, AMBIENT, AMBIENT_SPECULAR, AMBIENT_AIR, BVH_BUILDER, WATER_SKIP, LEAVE_OUT, EARLY_DEPTH, TEXTURE_SHARE` (the F1 row TEXTURES: 100% unset, 75, 50, 25; option `texture_share`).
 A `VICTORY_RENDER_SCALE` of 1.0 or more is never applied with the Series S. `input.ini` is separate (KEY BINDINGS and the mouse dialog; the last writer wins for `MouseSensitivity`).
 
 `launcher\options-menu.json` (loaded with the catalogue; ids must not collide) holds the option `mnk` (`VICTORY_MNK`: empty = ON, `0` = OFF, group `sys_window`) and `menu`: `keys`, `switch_keys` (the on/off
-variables where `0` = not set), `var_option` (key -> option id, for values no row offers), `rows` (the 22 lines in the menu's order: `label`, `live`, `only` = `series-x`/`series-s` console,
+variables where `0` = not set), `var_option` (key -> option id, for values no row offers), `rows` (the 23 lines in the menu's order: `label`, `live`, `only` = `series-x`/`series-s` console,
 `options`, `vars`, `tip`, `choices` = `{label, menu: {KEY: value}, set: {option id: value}}`; `gray` rows are NOT IMPLEMENTED and write nothing) and `bindings` (the 21 KEY BINDINGS lines).
 The `frame_interval` option (VICTORY_FRAME_INTERVAL_MS) is now the FRAME RATE CAP row (1 / 8.333 / 16.667 / unset); `frame_interval_us` is back in the advanced group; `series_x_picture` is available.
 
-**Window -> game (PLAY, headless, every run):** `Save-MenuSettings` computes the 20 values from the window values (`Get-MenuValues` = the pairs of `launcher-env.cmd` + the derivations of `Play-Freak.cmd`: ESCALA ->
+**Window -> game (PLAY, headless, every run):** `Save-MenuSettings` computes the 21 values from the window values (`Get-MenuValues` = the pairs of `launcher-env.cmd` + the derivations of `Play-Freak.cmd`: ESCALA ->
 VICTORY_RENDER_SCALE, CONSOLA -> VICTORY_MENU_CONSOLE, LUZ=plana -> `constant:LUZ_NIVEL` when no VICTORY_AMBIENT, LUZ=rt -> BVH; a variable the window leaves empty is written EMPTY, which removes the cmd default - e.g. FOG CAP NONE;
-on/off values `0` are written empty; the window's Light estimate Off (`0`) is written empty like the menu's OFF) and writes `menu-settings.txt` through a `.tmp` file: comments and other lines are kept, lines of the 20 keys keep their order
+on/off values `0` are written empty; the window's Light estimate Off (`0`) is written empty like the menu's OFF) and writes `menu-settings.txt` through a `.tmp` file: comments and other lines are kept, lines of the 21 keys keep their order
 (new ones are appended in KEYS order), the previous file is copied to `menu-settings.<unix seconds>.bak` when anything changes, nothing is rewritten when the file already holds the same values. Presets change the window values, so they
 change these keys too. `launcher-env.cmd` and the file therefore never disagree (the file only adds the explicit empties).
 **Game -> window (opening, and while open):** `Import-MenuSettings` reads the file after `launcher-state.ini` and puts the values into the window options (row by row: the choice of the menu row whose values match, else key by key

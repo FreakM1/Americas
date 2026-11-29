@@ -18,7 +18,9 @@ use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 /// `VICTORY_GRAY_NULL=1`.
 pub(crate) fn gray_null() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| crate::switch::on("VICTORY_GRAY_NULL"))
+    // The F1 menu's TEXTURES level below 100% leaves textures without a copy on purpose: they
+    // show the gray stand-in, not black (checked each time: the menu changes the level live).
+    *ON.get_or_init(|| crate::switch::on("VICTORY_GRAY_NULL")) || crate::resource::texture_share() < 100
 }
 
 /// `VICTORY_PLACEHOLDER_LOG=1`.

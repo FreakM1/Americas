@@ -42,6 +42,7 @@ pub const KEYS: &[&str] = &[
     "VICTORY_WATER_SKIP",
     "VICTORY_LEAVE_OUT",
     "VICTORY_EARLY_DEPTH",
+    "VICTORY_TEXTURE_SHARE",
 ];
 
 /// The console variable: `series-x` or `series-s` (the menu's CONSOLE row; it replaces `--console`).
@@ -259,6 +260,28 @@ mod tests {
             std::env::remove_var("VICTORY_OWN_UPSCALER");
             std::env::remove_var("VICTORY_LEAVE_OUT");
             std::env::remove_var("VICTORY_FOG_TEST_UNUSED");
+        }
+    }
+
+    #[test]
+    fn the_textures_level_is_a_key_that_saves_and_applies() {
+        assert!(KEYS.contains(&"VICTORY_TEXTURE_SHARE"));
+        assert_eq!(KEYS.len(), 21, "the launcher's options-menu.json lists the same keys");
+        let mut seen = std::collections::HashSet::new();
+        assert!(KEYS.iter().all(|k| seen.insert(*k)), "a key twice");
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("menu-settings.txt");
+        set(&path, "VICTORY_TEXTURE_SHARE", "50").unwrap();
+        assert_eq!(read(&path), vec![("VICTORY_TEXTURE_SHARE".to_owned(), "50".to_owned())]);
+        // 100% is saved as an empty value (removes the variable), like the other defaults.
+        set(&path, "VICTORY_TEXTURE_SHARE", "").unwrap();
+        assert!(std::fs::read_to_string(&path).unwrap().contains("VICTORY_TEXTURE_SHARE=\r\n"));
+        // SAFETY: the variable is this test's own.
+        unsafe {
+            let done = apply_entries(&[("VICTORY_TEXTURE_SHARE".to_owned(), "25".to_owned())], false);
+            assert_eq!(done.applied.len(), 1);
+            assert_eq!(std::env::var("VICTORY_TEXTURE_SHARE").as_deref(), Ok("25"));
+            std::env::remove_var("VICTORY_TEXTURE_SHARE");
         }
     }
 

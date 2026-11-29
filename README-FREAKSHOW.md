@@ -38,13 +38,13 @@ While it is open the game sees no keyboard and no mouse from the PC (a pad still
 per frame. Rows that need an emulator feature this project does not have yet (DLSS, FRAME GENERATION, FRAME GEN TYPE, MFG UNLOCKER,
 DLSS MODEL) are listed in grey with **NOT IMPLEMENTED** and never change or save anything. A row marked LIVE (FPS AT THE TOP, STATS PANEL (F3),
 MOUSE AND KEYBOARD) applies at once; every other change shows `*` and applies at the next start.
-- **The F1 menu and the start screen are two views of the same 20 settings (round 8).** Each F1 choice is saved at once in
+- **The F1 menu and the start screen are two views of the same 21 settings (round 8).** Each F1 choice is saved at once in
   `%LOCALAPPDATA%\VIctory\menu-settings.txt` (`KEY=value`, an empty value removes the variable) and the emulator applies that file OVER
   `launcher-env.cmd` at every start, so the game's values = `launcher-env.cmd` + the file. The start screen keeps the two equal:
   - **Opening the window** reads the file and shows the values the game will use (rows taken from the F1 menu carry the mark *from in-game menu*
     and a tooltip; the preset that lights up is recomputed, CUSTOM when the values match none). While the window stays open
     (`Freak-Settings.cmd`) it re-reads the file when it changes or when the window gets focus.
-  - **PLAY** writes all 20 keys into `menu-settings.txt` (comments and the order of the lines already there are kept; the previous file is copied to
+  - **PLAY** writes all 21 keys into `menu-settings.txt` (comments and the order of the lines already there are kept; the previous file is copied to
     `menu-settings.<seconds>.bak` when something changes), so the F1 menu shows exactly what the window showed. Choosing a preset changes these
     values too (they are written at PLAY).
   - **Use window values** (PLAY tab, shown when rows came from the F1 menu) puts those rows back to what the window had saved; the F1 tab's

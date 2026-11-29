@@ -12,7 +12,7 @@
     -ExtraFile <p>     override the options-extra.json path (default: options-extra.json next to the options file, if it exists)
   Env: FREAK_INPUT_INI overrides the input.ini path (default %LOCALAPPDATA%\VIctory\input.ini)
        VICTORY_MENU_FILE overrides the in-game menu's file (default %LOCALAPPDATA%\VIctory\menu-settings.txt)
-  Sync: values of the game = launcher-env.cmd + menu-settings.txt (the F1 menu file). The window reads that file when it opens (and when it changes) and PLAY writes all 20 menu keys to it;
+  Sync: values of the game = launcher-env.cmd + menu-settings.txt (the F1 menu file). The window reads that file when it opens (and when it changes) and PLAY writes all 21 menu keys to it;
   the previous file is copied to menu-settings.<seconds>.bak. -Preset accepts very_low|low|medium|high|very_high (aliases performance|balanced|quality|ultra). See launcher\CONTRACT.md.
 
   The window shows GROUPS (see launcher\CONTRACT.md): each group has a master selector
@@ -387,7 +387,7 @@ function Load-Model([string]$path, [string]$extraPath) {
     foreach ($row in $model.menu.rows) {
         foreach ($oid in $row.options) { if (-not $byIdM.ContainsKey($oid)) { [void]$problems.Add("[menu row $($row.label)] unknown option '$oid'") } }
         foreach ($c in $row.choices) {
-            foreach ($k in $c.menu.Keys) { if ($model.menu.keys -notcontains $k) { [void]$problems.Add("[menu row $($row.label)] '$k' is not one of the 20 keys of the menu") } }
+            foreach ($k in $c.menu.Keys) { if ($model.menu.keys -notcontains $k) { [void]$problems.Add("[menu row $($row.label)] '$k' is not one of the 21 keys of the menu") } }
             foreach ($oid in $c.set.Keys) {
                 if (-not $byIdM.ContainsKey($oid)) { [void]$problems.Add("[menu row $($row.label)] unknown option '$oid'"); continue }
                 if (-not (Test-Val $byIdM[$oid] $c.set[$oid])) { [void]$problems.Add("[menu row $($row.label)] value '$($c.set[$oid])' is not valid for option '$oid'") }
@@ -641,7 +641,7 @@ function Norm-MenuVal([string]$key, [string]$v) {
 }
 function MenuValEq([string]$key, [string]$a, [string]$b) { return (ValEq (Norm-MenuVal $key $a) (Norm-MenuVal $key $b)) }
 
-# What the game will have for each of the 20 variables of the F1 menu, from the values of this window (= launcher-env.cmd + the derivations Play-Freak.cmd makes).
+# What the game will have for each of the 21 variables of the F1 menu, from the values of this window (= launcher-env.cmd + the derivations Play-Freak.cmd makes).
 function Get-MenuValues {
     $envMap = @{}
     foreach ($p in (Get-EnvPairs $Model)) { $envMap[$p.n] = $p.v }
@@ -665,7 +665,7 @@ function Get-MenuValues {
     return $r
 }
 
-# Writes the 20 keys of the F1 menu into menu-settings.txt so the game's menu shows exactly what this window shows. Comments, other lines and the order
+# Writes the 21 keys of the F1 menu into menu-settings.txt so the game's menu shows exactly what this window shows. Comments, other lines and the order
 # of the keys already in the file are kept; the previous file is copied to menu-settings.<seconds>.bak when something changes. Returns 'unchanged' | 'written'.
 function Save-MenuSettings {
     if ($Model.menu.keys.Count -eq 0) { return 'unchanged' }
@@ -695,7 +695,7 @@ function Save-MenuSettings {
     }
     else {
         [void]$out.Add("# Saved by the Freakshow start screen and by the F1 menu in the game. Applied OVER launcher-env.cmd at every start.")
-        [void]$out.Add("# KEY=value; an empty value removes the variable. The start screen writes all 20 keys when you press PLAY, so both menus show the same.")
+        [void]$out.Add("# KEY=value; an empty value removes the variable. The start screen writes all 21 keys when you press PLAY, so both menus show the same.")
     }
     foreach ($k in $want.Keys) { if (-not $done.ContainsKey($k)) { [void]$out.Add($k + '=' + $want[$k]) } }
     $dir = Split-Path -Parent $MenuSettings
@@ -1973,7 +1973,7 @@ function New-MenuRow($mr) {
     return $row
 }
 function Build-MenuTab($fl) {
-    $fl.Controls.Add((New-NotePanel 'IN-GAME MENU (F1)' 'The same lines, labels and values as the F1 menu in the game, in the same order. The game and this window show the same 20 settings: PLAY writes them to the game''s menu file, and what you change in the F1 menu during the game shows here the next time this window opens (or when it gets focus again). Rows marked "LIVE" also change at once in the game.'))
+    $fl.Controls.Add((New-NotePanel 'IN-GAME MENU (F1)' 'The same lines, labels and values as the F1 menu in the game, in the same order. The game and this window show the same 21 settings: PLAY writes them to the game''s menu file, and what you change in the F1 menu during the game shows here the next time this window opens (or when it gets focus again). Rows marked "LIVE" also change at once in the game.'))
     foreach ($mr in $Model.menu.rows) { $fl.Controls.Add((New-MenuRow $mr)) }
     $bk = New-Object RoundBtn; $bk.Text = 'KEY BINDINGS (MOUSE AND KEYBOARD)'; $bk.BackColor = $cAccent; $bk.ForeColor = [System.Drawing.Color]::White; $bk.Font = $fBold
     $bk.add_Click({ Show-BindingsDialog })
@@ -2608,7 +2608,7 @@ function Build-PlayPage($pg) {
     $d.chkNo = $chkNo; $d.infoNo = $infoNo
     # In-game menu overrides: what the F1 menu in the game saved wins over this screen (see launcher\CONTRACT.md). PLAY keeps them; the button archives the file.
     $d.lblOv = New-Label '' $fSmall (C '#e6e0ee'); $dock.Controls.Add($d.lblOv)
-    $d.infoOv = New-Info "The game's F1 menu and this window are two views of the same 20 settings. The game saves its choices in menu-settings.txt (in %LOCALAPPDATA%\VIctory) and applies that file OVER launcher-env.cmd at every start. This window reads the file when it opens (and when it gets focus again) and shows the values the game will use; rows taken from the game's menu are marked 'from in-game menu'. When you press PLAY, all 20 settings are written to the file (the old file is kept as menu-settings.<seconds>.bak), so the F1 menu shows exactly what this window shows. 'Use window values' puts the marked rows back to what this window had saved."
+    $d.infoOv = New-Info "The game's F1 menu and this window are two views of the same 21 settings. The game saves its choices in menu-settings.txt (in %LOCALAPPDATA%\VIctory) and applies that file OVER launcher-env.cmd at every start. This window reads the file when it opens (and when it gets focus again) and shows the values the game will use; rows taken from the game's menu are marked 'from in-game menu'. When you press PLAY, all 21 settings are written to the file (the old file is kept as menu-settings.<seconds>.bak), so the F1 menu shows exactly what this window shows. 'Use window values' puts the marked rows back to what this window had saved."
     $dock.Controls.Add($d.infoOv)
     $btnClearOv = New-Object RoundBtn
     $btnClearOv.Text = 'Use window values'; $btnClearOv.Font = $fBold; $btnClearOv.Radius = 7

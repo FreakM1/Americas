@@ -1735,6 +1735,52 @@ fn texture_floor_bytes(vram_budget: Option<u64>) -> u64 {
     }
 }
 
+/// The F1 menu's TEXTURES level (`VICTORY_TEXTURE_SHARE`): the share, in percent, of the room
+/// line ([`room`]) that the host copies of the title's textures may fill. 100 (the default,
+/// nothing set) changes nothing; 75, 50 and 25 stop making copies once they hold that share of
+/// the line, and the textures left without a copy show the mid-gray stand-in
+/// (`loop8g::gray_null`). The menu changes it while the game runs ([`set_texture_share`]).
+static TEXTURE_SHARE: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
+/// The level a `VICTORY_TEXTURE_SHARE` value means: empty or anything that is not a number from
+/// 10 to 100 is 100 (all of the textures).
+pub fn share_of(value: &str) -> u8 {
+    match value.trim().parse::<u8>() {
+        Ok(n @ 10..=100) => n,
+        _ => 100,
+    }
+}
+
+/// The level now (0 means "not read yet": the environment, which the menu's file filled at the
+/// start, says).
+pub fn texture_share() -> u8 {
+    use std::sync::atomic::Ordering::Relaxed;
+    match TEXTURE_SHARE.load(Relaxed) {
+        0 => {
+            let n = share_of(&std::env::var("VICTORY_TEXTURE_SHARE").unwrap_or_default());
+            TEXTURE_SHARE.store(n, Relaxed);
+            n
+        }
+        n => n,
+    }
+}
+
+/// The menu picked another level: applies at once to the copies made from now on.
+pub fn set_texture_share(value: &str) {
+    TEXTURE_SHARE.store(share_of(value), std::sync::atomic::Ordering::Relaxed);
+}
+
+/// The bytes of host copies of textures that level `share` allows: that share of the room line
+/// (`budget` / 100 * `percent`; without a budget, `without`). `None` at 100: no limit of its own.
+#[cfg(any(windows, test))]
+fn share_cap(budget: Option<u64>, percent: u64, without: u64, share: u8) -> Option<u64> {
+    if share >= 100 {
+        return None;
+    }
+    let line = budget.map_or(without, |b| b / 100 * percent);
+    Some(line / 100 * u64::from(share))
+}
+
 /// Whether more host copies of textures the title fills may be made for
 /// shaders that pick textures by index (`draw.rs` `heap_textures`): always
 /// up to [`texture_floor_bytes`] bytes of them, beyond that while the card's
@@ -1754,6 +1800,12 @@ pub(crate) fn room(memory: Option<[u64; 4]>) -> bool {
     // (With the tiles of the copies made level by level, whose own bytes
     // count as none: `crate::tiles`.)
     let filled = KINDS[1].load(Relaxed) + crate::tiles::given_total();
+    // The menu's TEXTURES level: no copies past its share of the line.
+    if let Some(cap) = share_cap(memory.map(|[budget, ..]| budget), room_percent(), WITHOUT_BUDGET, texture_share())
+        && filled >= cap
+    {
+        return false;
+    }
     if let Some(limit) = limit {
         return filled < limit;
     }
@@ -3440,6 +3492,25 @@ pub(crate) fn test_buffer(width: u64) -> This {
 mod tests {
     use super::*;
     use crate::object::slot;
+
+    #[test]
+    fn the_textures_level_reads_the_variable_and_caps_the_room_line() {
+        assert_eq!(share_of(""), 100);
+        assert_eq!(share_of("75"), 75);
+        assert_eq!(share_of(" 50 "), 50);
+        assert_eq!(share_of("25"), 25);
+        for bad in ["0", "5", "101", "abc", "-1", "2.5"] {
+            assert_eq!(share_of(bad), 100, "{bad}");
+        }
+        // 100: no limit of its own; the others are that share of (budget / 100 * percent).
+        let gb = 1u64 << 30;
+        assert_eq!(share_cap(Some(10 * gb), 90, 4 * gb, 100), None);
+        let line = 10 * gb / 100 * 90;
+        assert_eq!(share_cap(Some(10 * gb), 90, 4 * gb, 75), Some(line / 100 * 75));
+        assert_eq!(share_cap(Some(10 * gb), 90, 4 * gb, 25), Some(line / 100 * 25));
+        assert!(share_cap(Some(10 * gb), 90, 4 * gb, 25) < share_cap(Some(10 * gb), 90, 4 * gb, 50));
+        assert_eq!(share_cap(None, 90, 4 * gb, 50), Some(4 * gb / 100 * 50));
+    }
 
     #[test]
     fn a8_unorm_is_not_in_the_r8_typeless_family() {
