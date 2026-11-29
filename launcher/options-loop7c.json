@@ -29,7 +29,7 @@
     "high": ""
    },
    "effect": "quality",
-   "risk": "low",
+   "risk": "safe",
    "level": "advanced",
    "requires": "",
    "shader_cache": false
@@ -73,7 +73,7 @@
     "high": ""
    },
    "effect": "cpu",
-   "risk": "medium",
+   "risk": "needs-test",
    "level": "advanced",
    "requires": "",
    "shader_cache": false
@@ -113,7 +113,7 @@
     "high": ""
    },
    "effect": "cpu",
-   "risk": "medium",
+   "risk": "needs-test",
    "level": "advanced",
    "requires": "",
    "shader_cache": false
@@ -153,7 +153,7 @@
     "high": ""
    },
    "effect": "stability",
-   "risk": "high",
+   "risk": "experimental",
    "level": "advanced",
    "requires": "",
    "shader_cache": false
@@ -189,7 +189,7 @@
     "high": ""
    },
    "effect": "memory",
-   "risk": "medium",
+   "risk": "needs-test",
    "level": "advanced",
    "requires": "",
    "shader_cache": false
@@ -229,7 +229,7 @@
     "high": ""
    },
    "effect": "memory",
-   "risk": "low",
+   "risk": "safe",
    "level": "advanced",
    "requires": "",
    "shader_cache": false
