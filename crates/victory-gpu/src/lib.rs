@@ -65,6 +65,8 @@ mod loop8a;
 #[cfg(windows)]
 mod loop8c;
 #[cfg(windows)]
+mod loop8b;
+#[cfg(windows)]
 mod memtags;
 pub mod list;
 pub mod menu_settings;
