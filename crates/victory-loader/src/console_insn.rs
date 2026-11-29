@@ -125,35 +125,105 @@ thread_local! {
     static SPAN: Cell<(u64, u64)> = const { Cell::new((0, 0)) };
 }
 
+/// `VICTORY_MWAITX_PATIENT=1` (off by default; needs `VICTORY_MWAITX_SLEEP=1`): three changes
+/// to how a sleeping `mwaitx` loop goes on. (1) A wait that slept goes on as the same wait
+/// when the loop comes back (without it, the 1 ms asleep is more than the 100 us that tell a
+/// new wait from the old one, so every wake started a new 50 us of spinning: about 5 percent
+/// of a core a loop even when nothing moves). (2) Sleeps that end with the 8 bytes unmoved
+/// double, from 1 ms up to [`max_ms`]; a move or a wake starts again at 1 ms. (3) A monitored
+/// address that is not 8-aligned sleeps on the aligned 8 bytes around it (the title's flags
+/// are 1, 2, 4 or 8 bytes, naturally aligned; without it, such a wait spins as before).
+/// Risk: a writer that wakes nobody is seen up to [`max_ms`] late.
+fn patient() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("VICTORY_MWAITX_PATIENT").is_some_and(|v| v == "1"))
+}
+
+/// Longest sleep of a patient wait, in milliseconds (`VICTORY_MWAITX_MAX_MS`, 4; 1..=16).
+fn max_ms() -> u32 {
+    static MS: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
+    *MS.get_or_init(|| std::env::var("VICTORY_MWAITX_MAX_MS").ok().and_then(|v| v.trim().parse().ok()).unwrap_or(4).clamp(1, 16))
+}
+
+/// The sleep after one that took `ms` and found the 8 bytes `moved` or not.
+fn next_timeout(ms: u32, moved: bool, max: u32) -> u32 {
+    if moved { 1 } else { ms.saturating_mul(2).clamp(1, max.max(1)) }
+}
+
+/// The 8 bytes to sleep on for a monitored `address`: itself when aligned, the aligned
+/// quadword around it when `align` (a monitor names a line; the flag is inside it).
+fn watched_word(address: usize, align: bool) -> Option<usize> {
+    if address == 0 {
+        None
+    } else if address.is_multiple_of(8) {
+        Some(address)
+    } else {
+        align.then_some(address & !7)
+    }
+}
+
+thread_local! {
+    /// The sleep the next `mwaitx` of the wait going on makes, in milliseconds.
+    static TIMEOUT: Cell<u32> = const { Cell::new(1) };
+}
+
+/// Sleeps on the 8 bytes at `word` for at most `ms` milliseconds, unless they differ from
+/// what they are now; whether they moved (or a wake came) by the time it returns. The caller
+/// has found them readable.
+fn sleep_on(word: usize, ms: u32) -> bool {
+    use windows_sys::Win32::System::Threading::WaitOnAddress;
+    let word = word as *const u64;
+    // SAFETY: 8 readable, aligned bytes (the caller).
+    let seen = unsafe { std::ptr::read_volatile(word) };
+    // SAFETY: both pointers are to 8 readable bytes; Windows compares and sleeps.
+    unsafe { WaitOnAddress(word.cast(), (&raw const seen).cast(), 8, ms) };
+    // SAFETY: as above.
+    unsafe { std::ptr::read_volatile(word) != seen }
+}
+
 /// The rest of a `mwaitx` whose wait has spun past [`spin_us`]: asleep until the 8 bytes at
-/// the monitored address move, a wake comes or 1 ms goes by. False: not slept (the wait is
-/// young, or the address is not one to sleep on), the caller waits as before.
+/// the monitored address move, a wake comes or 1 ms goes by (more with [`patient`]). False: not
+/// slept (the wait is young, or the address is not one to sleep on), the caller waits as before.
 /// shortcut: an address found readable once is not asked about again for this thread: the
 /// title reads it itself around every `mwaitx` of its loop, so one freed meanwhile faults in
 /// the title's own read first.
 fn sleep_on_monitor() -> bool {
-    use windows_sys::Win32::System::Threading::WaitOnAddress;
     static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
     let now = START.get_or_init(std::time::Instant::now).elapsed().as_nanos() as u64;
     let (begin, last) = SPAN.with(Cell::get);
     // Another wait within 100 us of the last is the same loop going on.
-    let begin = if now.saturating_sub(last) > 100_000 { now } else { begin };
+    let fresh = now.saturating_sub(last) > 100_000;
+    let begin = if fresh { now } else { begin };
     SPAN.with(|s| s.set((begin, now)));
-    let address = MONITOR.with(Cell::get);
-    if address == 0 || !address.is_multiple_of(8) || now.saturating_sub(begin) < spin_us() * 1000 {
+    if fresh {
+        TIMEOUT.with(|t| t.set(1));
+    }
+    let monitored = MONITOR.with(Cell::get);
+    if now.saturating_sub(begin) < spin_us() * 1000 {
+        stats::not_slept(stats::YOUNG);
         return false;
     }
+    let Some(address) = watched_word(monitored, patient()) else {
+        stats::not_slept(if monitored == 0 { stats::NO_MONITOR } else { stats::UNALIGNED });
+        return false;
+    };
     if WATCHED.with(Cell::get) != address {
         if !readable(address, 8) {
+            stats::not_slept(stats::UNREADABLE);
             return false;
         }
         WATCHED.with(|w| w.set(address));
     }
-    let word = address as *const u64;
-    // SAFETY: 8 readable, aligned bytes (above).
-    let seen = unsafe { std::ptr::read_volatile(word) };
-    // SAFETY: both pointers are to 8 readable bytes; Windows compares and sleeps.
-    unsafe { WaitOnAddress(word.cast(), (&raw const seen).cast(), 8, 1) };
+    let ms = if patient() { TIMEOUT.with(Cell::get) } else { 1 };
+    let began = std::time::Instant::now();
+    let moved = sleep_on(address, ms);
+    stats::slept(began.elapsed().as_nanos() as u64);
+    if patient() {
+        TIMEOUT.with(|t| t.set(next_timeout(ms, moved, max_ms())));
+        // The wait goes on after the sleep: the loop's next pass is not a new wait.
+        let after = START.get_or_init(std::time::Instant::now).elapsed().as_nanos() as u64;
+        SPAN.with(|s| s.set((begin, after)));
+    }
     true
 }
 
@@ -405,6 +475,146 @@ mod sites {
     }
 }
 
+/// Always-on cost counters of the emulated instructions (a few relaxed atomic adds and one clock
+/// read per emulation, about 50 ns against the microseconds the exception itself takes): a
+/// line every [`stats::EVERY_SECS`] seconds while anything is emulated, with, for each kind, the
+/// calls a second, the processor time the handler took a second (the exception dispatch
+/// before and after it is not in it: add about 2-5 us a call, from the loop 2 notes), the
+/// microseconds a call took, and for `mwaitx` the part of that asleep in `WaitOnAddress`.
+/// A wait that was replaced by the patch ([`patches_waits`]) never faults again and is not
+/// counted here: for the title's spin, turn the patch off (`VICTORY_WAIT_BACKOFF=1` emulates
+/// each wait, with a yield) and read the `mwaitx` rate, which is then the passes a second.
+mod stats {
+    use super::{AtomicU64, ConsoleOnly, Relaxed};
+    use std::cell::Cell;
+
+    pub(super) const EVERY_SECS: u64 = 2;
+    const NAMES: [&str; 9] = ["clwb", "monitorx", "mwaitx", "clzero", "clzero loop", "rdpru", "rdpid", "extrq", "insertq"];
+    const N: usize = NAMES.len();
+    /// Reasons a `mwaitx` was not slept (`VICTORY_MWAITX_SLEEP=1`).
+    pub(super) const YOUNG: usize = 0;
+    pub(super) const NO_MONITOR: usize = 1;
+    pub(super) const UNALIGNED: usize = 2;
+    pub(super) const UNREADABLE: usize = 3;
+    const REASONS: [&str; 4] = ["still spinning", "no monitorx before", "address not 8-aligned", "address unreadable"];
+
+    static CALLS: [AtomicU64; N] = [const { AtomicU64::new(0) }; N];
+    static NS: [AtomicU64; N] = [const { AtomicU64::new(0) }; N];
+    static SLEEPS: AtomicU64 = AtomicU64::new(0);
+    static SLEPT_NS: AtomicU64 = AtomicU64::new(0);
+    static NOT_SLEPT: [AtomicU64; 4] = [const { AtomicU64::new(0) }; 4];
+    static PATCHED_WAITS: AtomicU64 = AtomicU64::new(0);
+    /// When the next line is due (nanoseconds since the first call), and the totals at the last.
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    static LAST: std::sync::Mutex<Option<Totals>> = std::sync::Mutex::new(None);
+    static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+
+    #[derive(Clone, Copy)]
+    struct Totals {
+        calls: [u64; N],
+        ns: [u64; N],
+        sleeps: u64,
+        slept: u64,
+        not_slept: [u64; 4],
+        at: u64,
+    }
+
+    thread_local! {
+        /// The kind of the instruction this thread is emulating (`usize::MAX`: none yet).
+        pub(super) static KIND: Cell<usize> = const { Cell::new(usize::MAX) };
+    }
+
+    pub(super) fn kind_of(what: ConsoleOnly) -> usize {
+        use ConsoleOnly as C;
+        match what {
+            C::Clwb => 0,
+            C::Monitorx => 1,
+            C::Mwaitx => 2,
+            C::Clzero => 3,
+            C::ClzeroLoop { .. } => 4,
+            C::Rdpru => 5,
+            C::Rdpid(_) => 6,
+            C::Extrq { .. } => 7,
+            C::Insertq { .. } => 8,
+            C::Ud2 => usize::MAX,
+        }
+    }
+
+    pub(super) fn not_slept(reason: usize) {
+        NOT_SLEPT[reason].fetch_add(1, Relaxed);
+    }
+
+    pub(super) fn slept(ns: u64) {
+        SLEEPS.fetch_add(1, Relaxed);
+        SLEPT_NS.fetch_add(ns, Relaxed);
+    }
+
+    /// A wait instruction replaced in the title's code (it never faults again).
+    pub(super) fn waits_patched() {
+        PATCHED_WAITS.fetch_add(1, Relaxed);
+    }
+
+    fn totals(at: u64) -> Totals {
+        let load = |a: &[AtomicU64; N]| std::array::from_fn(|i| a[i].load(Relaxed));
+        Totals {
+            calls: load(&CALLS),
+            ns: load(&NS),
+            sleeps: SLEEPS.load(Relaxed),
+            slept: SLEPT_NS.load(Relaxed),
+            not_slept: std::array::from_fn(|i| NOT_SLEPT[i].load(Relaxed)),
+            at,
+        }
+    }
+
+    pub(super) fn record(kind: usize, ns: u64) {
+        CALLS[kind].fetch_add(1, Relaxed);
+        NS[kind].fetch_add(ns, Relaxed);
+        let now = START.get_or_init(std::time::Instant::now).elapsed().as_nanos() as u64;
+        let due = NEXT.load(Relaxed);
+        if now >= due && NEXT.compare_exchange(due, now + EVERY_SECS * 1_000_000_000, Relaxed, Relaxed).is_ok() {
+            // Only the one that won the due time prints; never waits for the lock.
+            let Ok(mut last) = LAST.try_lock() else { return };
+            let here = totals(now);
+            if let Some(before) = *last {
+                line(&before, &here);
+            }
+            *last = Some(here);
+        }
+    }
+
+    fn line(a: &Totals, b: &Totals) {
+        let secs = b.at.saturating_sub(a.at) as f64 / 1e9;
+        if secs <= 0.0 {
+            return;
+        }
+        let parts: Vec<String> = (0..N)
+            .filter_map(|i| {
+                let calls = b.calls[i] - a.calls[i];
+                (calls > 0).then(|| {
+                    let ns = b.ns[i] - a.ns[i];
+                    format!("{} {:.0}/s {:.1} ms/s {:.2} us each", NAMES[i], calls as f64 / secs, ns as f64 / 1e6 / secs, ns as f64 / 1e3 / calls as f64)
+                })
+            })
+            .collect();
+        if parts.is_empty() {
+            return;
+        }
+        let why: Vec<String> = (0..4)
+            .filter(|&i| b.not_slept[i] > a.not_slept[i])
+            .map(|i| format!("{} {:.0}/s", REASONS[i], (b.not_slept[i] - a.not_slept[i]) as f64 / secs))
+            .collect();
+        tracing::info!(
+            "console CPU instructions emulated (handler time only, exception dispatch not included), per second over {secs:.1} s: {}; mwaitx slept {:.0}/s for {:.1} ms/s{}{}; waits patched so far {}",
+            parts.join(", "),
+            (b.sleeps - a.sleeps) as f64 / secs,
+            (b.slept - a.slept) as f64 / 1e6 / secs,
+            if why.is_empty() { "" } else { "; not slept: " },
+            why.join(", "),
+            PATCHED_WAITS.load(Relaxed)
+        );
+    }
+}
+
 fn readable(va: usize, bytes: usize) -> bool {
     use windows_sys::Win32::System::Memory::{MEM_COMMIT, MEMORY_BASIC_INFORMATION, PAGE_GUARD, PAGE_NOACCESS, VirtualQuery};
     // SAFETY: plain data filled in by the query.
@@ -463,6 +673,22 @@ fn writable_to(va: usize, end: usize) -> Option<usize> {
 /// # Safety
 /// `ctx` is the faulting thread's context, from the exception being dispatched.
 pub(crate) unsafe fn emulate(ctx: &mut CONTEXT) -> i32 {
+    let began = std::time::Instant::now();
+    stats::KIND.with(|k| k.set(usize::MAX));
+    // SAFETY: as this function's own.
+    let r = unsafe { emulate_one(ctx) };
+    let kind = stats::KIND.with(Cell::get);
+    if r != 0 && kind != usize::MAX {
+        stats::record(kind, began.elapsed().as_nanos() as u64);
+    }
+    r
+}
+
+/// [`emulate`] without the counting.
+///
+/// # Safety
+/// As [`emulate`].
+unsafe fn emulate_one(ctx: &mut CONTEXT) -> i32 {
     let rip = ctx.Rip as usize;
     // The same few instructions fault again and again: their bytes are asked about once.
     let known = if remembers() { CODE.with(Cell::get) } else { [(0, 0); 8] };
@@ -494,6 +720,7 @@ pub(crate) unsafe fn emulate(ctx: &mut CONTEXT) -> i32 {
             tracing::warn!(instruction = ?what, at = format_args!("{rip:#x}"), "a console CPU instruction this CPU lacks: emulated (logged once)");
         }
     }
+    stats::KIND.with(|k| k.set(stats::kind_of(what)));
     #[cfg(feature = "diagnostics")]
     if what != ConsoleOnly::Ud2 {
         sites::count(rip, what);
@@ -522,6 +749,7 @@ pub(crate) unsafe fn emulate(ctx: &mut CONTEXT) -> i32 {
                 // replacements are waits that wait for nothing, as the emulation is.
                 && unsafe { patch(rip, [code[0], code[1], code[2]], new) }
             {
+                stats::waits_patched();
                 #[cfg(feature = "diagnostics")]
                 sites::patched();
             }
@@ -663,6 +891,54 @@ mod tests {
         assert_eq!(new.to_le_bytes(), [1, 2, 3, 4, 5, 6, 7, 0xf3, 0x90, 0x90, 11, 12, 13, 14, 15, 16]);
         assert!(with_patch(word, 0x100d, &[0; 3]).is_some());
         assert!(with_patch(word, 0x100e, &[0; 3]).is_none(), "crosses into the next sixteen");
+    }
+
+    #[test]
+    fn patient_sleeps_double_up_to_the_cap_and_start_again_on_a_move() {
+        let mut ms = 1;
+        let mut seen = vec![];
+        for _ in 0..6 {
+            ms = next_timeout(ms, false, 4);
+            seen.push(ms);
+        }
+        assert_eq!(seen, [2, 4, 4, 4, 4, 4]);
+        assert_eq!(next_timeout(4, true, 4), 1);
+        assert_eq!(next_timeout(1, false, 1), 1, "a cap of 1 is the old fixed sleep");
+        assert_eq!(next_timeout(u32::MAX, false, 8), 8);
+    }
+
+    #[test]
+    fn a_monitored_address_is_slept_on_aligned_only_if_asked() {
+        assert_eq!(watched_word(0x1000, false), Some(0x1000));
+        assert_eq!(watched_word(0x1004, false), None);
+        assert_eq!(watched_word(0x1004, true), Some(0x1000));
+        assert_eq!(watched_word(0x1007, true), Some(0x1000));
+        assert_eq!(watched_word(0, true), None);
+    }
+
+    /// A sleep with nothing moving ends at its timeout and says unmoved; one whose word is
+    /// written and woken ends at once and says moved.
+    #[test]
+    fn a_sleep_on_a_word_ends_when_it_moves() {
+        use windows_sys::Win32::System::Threading::WakeByAddressAll;
+        #[repr(align(8))]
+        struct W(AtomicU64);
+        let word = std::sync::Arc::new(W(AtomicU64::new(0)));
+        let address = &word.0 as *const AtomicU64 as usize;
+        let began = std::time::Instant::now();
+        assert!(!sleep_on(address, 20), "nothing moved: the timeout ends it");
+        assert!(began.elapsed().as_millis() >= 10);
+        let writer = word.clone();
+        let t = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(30));
+            writer.0.store(1, Relaxed);
+            // SAFETY: the word is alive for the call.
+            unsafe { WakeByAddressAll((&raw const writer.0).cast()) };
+        });
+        let began = std::time::Instant::now();
+        let moved = sleep_on(address, 5000);
+        assert!(moved && began.elapsed().as_millis() < 3000, "woken by the write");
+        t.join().unwrap();
     }
 
     /// `monitorx; mwaitx; ret` in a page of its own: each is replaced at its first fault,
