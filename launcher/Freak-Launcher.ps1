@@ -182,7 +182,7 @@ function Load-Model([string]$path, [string]$extraPath) {
         $xr = Read-Json $extraPath $problems 'options-extra.json'
         if ($null -ne $xr) { $srcs += , @{ raw = $xr; src = 'options-extra.json' } }
     }
-    foreach ($loopName in 'options-loop.json', 'options-loop2.json', 'options-loop3.json', 'options-loop4.json', 'options-loop5.json', 'options-loop6.json', 'options-loop7a.json', 'options-loop7b.json', 'options-loop7c.json', 'options-loop7d.json', 'options-loop7e.json', 'options-loop7f.json', 'options-loop7g.json', 'options-loop8a.json', 'options-loop8c.json', 'options-loop8b.json') {
+    foreach ($loopName in 'options-loop.json', 'options-loop2.json', 'options-loop3.json', 'options-loop4.json', 'options-loop5.json', 'options-loop6.json', 'options-loop7a.json', 'options-loop7b.json', 'options-loop7c.json', 'options-loop7d.json', 'options-loop7e.json', 'options-loop7f.json', 'options-loop7g.json', 'options-loop8a.json', 'options-loop8c.json', 'options-loop8b.json', 'options-loop8d.json') {
         $loopPath = Join-Path (Split-Path -Parent $path) $loopName
         if ((Split-Path -Leaf $path) -eq 'options.json' -and (Test-Path -LiteralPath $loopPath)) {
             $lr = Read-Json $loopPath $problems $loopName

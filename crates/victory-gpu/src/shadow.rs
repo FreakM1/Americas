@@ -1689,11 +1689,9 @@ fn wide_threads() -> usize {
     // `VICTORY_WIDE_THREADS=n` (1..16; sley P15): the count by hand.
     static N: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
     *N.get_or_init(|| {
-        std::env::var("VICTORY_WIDE_THREADS")
-            .ok()
-            .and_then(|v| v.trim().parse::<usize>().ok())
-            .map(|n| n.clamp(1, 16))
-            .unwrap_or_else(|| std::thread::available_parallelism().map_or(4, |n| n.get() / 4).clamp(2, 6))
+        let asked = std::env::var("VICTORY_WIDE_THREADS").ok().and_then(|v| v.trim().parse::<usize>().ok());
+        let default = std::thread::available_parallelism().map_or(4, |n| n.get() / 4).clamp(2, 6);
+        crate::loop8d::pool_size(crate::loop8d::Pool::Wide, asked, default).clamp(1, 16)
     })
 }
 
@@ -1727,7 +1725,7 @@ fn workers() -> &'static Workers {
                                 std::hint::spin_loop();
                             }
                             turns = turns.wrapping_add(1);
-                            if turns % 16 == 0 {
+                            if crate::loop8d::yield_at(turns, 16) {
                                 std::thread::yield_now();
                             }
                         }

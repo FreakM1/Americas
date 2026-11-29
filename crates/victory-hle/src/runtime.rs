@@ -266,9 +266,16 @@ pub fn use_console_timers() {
             (&raw const keep).cast(),
             size_of_val(&keep) as u32,
         );
-        timeBeginPeriod(1);
+        timeBeginPeriod(timer_ms());
     }
     ahead_of_other_programs();
+}
+
+/// The timer resolution asked for, in ms: 1, or `VICTORY_TIMER_MS` (1..=15; loop 8d: fewer timer
+/// interrupts on a machine with few cores, at the cost of coarser `Sleep` and waits).
+#[cfg(windows)]
+fn timer_ms() -> u32 {
+    std::env::var("VICTORY_TIMER_MS").ok().and_then(|v| v.trim().parse::<u32>().ok()).filter(|n| (1..=15).contains(n)).unwrap_or(1)
 }
 
 /// The title's streaming thread runs below normal priority (on the console

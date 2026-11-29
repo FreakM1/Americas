@@ -295,7 +295,7 @@ pub(crate) fn gate() -> &'static Gate {
         let cap = std::env::var("VICTORY_THIN_ACTIVE").ok().and_then(|v| v.trim().parse::<usize>().ok()).unwrap_or(0).min(64);
         if cap == 0 && crate::loop7d::adapt() {
             // As many as `crate::list::thin` starts.
-            let threads = std::env::var("VICTORY_THIN_THREADS").ok().and_then(|v| v.trim().parse().ok()).unwrap_or(8usize).clamp(1, 32);
+            let threads = crate::loop8d::thin_threads();
             let min = crate::loop7d::adapt_min().min(threads);
             return Gate::following_load(min, threads);
         }

@@ -1,0 +1,138 @@
+{
+ "version": 1,
+ "note": "Options of loop 8d (docs/notes-loop8d.md): thread-level CPU load on a machine with few logical processors (pool sizes from the core count, ideal processors, politer spin waits, timer resolution). Same schema as options-loop6.json. Defaults off. The launcher must load this file. All need the rebuilt freak-play.exe (loop 8d code). None changes the shader cache.",
+ "options": [
+  {
+   "id": "auto_threads",
+   "tab": "performance",
+   "group": "cpu",
+   "suggested_group": "cpu",
+   "hardware": "any",
+   "label": "Size the worker pools from the logical core count",
+   "help": "What it does: the threads that translate command lists (8 on any machine by default), the helper threads of the preparing, and the landing / heap-sync pool are sized from the number of logical processors (translators two thirds, helpers a third, landers a sixth; 6 threads give 4, 2 and 1) instead of fixed numbers. A pool's own variable (VICTORY_THIN_THREADS, VICTORY_WIDE_THREADS, VICTORY_LAND_THREADS) still wins. Gain: on a 6-thread processor without SMT, fewer threads than cores compete with the title's own threads, so fewer context switches and less waiting for a thread that is not running; with fewer translators the lists may translate later. Risk: low-medium, a smaller pool can cost throughput. When to use: on 6 cores or fewer, with the log line 'pool sizes picked'. Needs the rebuilt freak-play.exe (loop 8d code). Not measured.",
+   "kind": "toggle",
+   "name": "VICTORY_AUTO_THREADS",
+   "default": "",
+   "values": [
+    {
+     "value": "",
+     "label": "Off (default)"
+    },
+    {
+     "value": "1",
+     "label": "On"
+    }
+   ],
+   "presets": {
+    "low": "",
+    "medium": "",
+    "high": ""
+   },
+   "effect": "cpu",
+   "risk": "experimental",
+   "level": "advanced",
+   "requires": "",
+   "shader_cache": false
+  },
+  {
+   "id": "ideal_spread",
+   "tab": "performance",
+   "group": "cpu",
+   "suggested_group": "cpu",
+   "hardware": "any",
+   "label": "Spread the helper threads over the processors (ideal processor)",
+   "help": "What it does: every translator, helper and landing thread is given an ideal processor, in turn over all processors but the first (system interrupts) and the last (the submitting thread's), so they do not all queue on one core while another is free. It is a hint the system may ignore; nothing is pinned. Gain: fewer threads waiting behind each other on 6 cores. Risk: low. When to use: on 4 to 8 logical processors; the log line 'threads given an ideal processor' shows how many were accepted. Needs the rebuilt freak-play.exe (loop 8d code). Not measured.",
+   "kind": "toggle",
+   "name": "VICTORY_IDEAL_SPREAD",
+   "default": "",
+   "values": [
+    {
+     "value": "",
+     "label": "Off (default)"
+    },
+    {
+     "value": "1",
+     "label": "On"
+    }
+   ],
+   "presets": {
+    "low": "",
+    "medium": "",
+    "high": ""
+   },
+   "effect": "cpu",
+   "risk": "safe",
+   "level": "advanced",
+   "requires": "",
+   "shader_cache": false
+  },
+  {
+   "id": "spin_polite",
+   "tab": "performance",
+   "group": "cpu",
+   "suggested_group": "cpu",
+   "hardware": "any",
+   "label": "Awake waits give way to other threads sooner",
+   "help": "What it does: the helper threads that stay awake spinning while a submission is prepared yield their core every second round instead of every sixteenth, and the short wait for a memory-guard change yields every 8th round. Gain: on 6 cores a spinning helper takes a core a title thread wants; fewer cycles burnt waiting. Risk: low-medium, a helper that yields may start its next job a few microseconds later. When to use: with VICTORY_AUTO_THREADS when CPU use is 98-100 percent. Needs the rebuilt freak-play.exe (loop 8d code). Not measured.",
+   "kind": "toggle",
+   "name": "VICTORY_SPIN_POLITE",
+   "default": "",
+   "values": [
+    {
+     "value": "",
+     "label": "Off (default)"
+    },
+    {
+     "value": "1",
+     "label": "On"
+    }
+   ],
+   "presets": {
+    "low": "",
+    "medium": "",
+    "high": ""
+   },
+   "effect": "cpu",
+   "risk": "experimental",
+   "level": "advanced",
+   "requires": "",
+   "shader_cache": false
+  },
+  {
+   "id": "timer_ms",
+   "tab": "performance",
+   "group": "cpu",
+   "suggested_group": "cpu",
+   "hardware": "any",
+   "label": "Timer resolution (ms)",
+   "help": "What it does: the process asks the system for a 1 ms timer so the title's short sleeps (its audio mixer sleeps about 4 ms) are met. A larger value means fewer timer interrupts and wake-ups for every thread, but every sleep and timed wait rounds up to that many ms. Gain: a little less idle CPU on every core; not measured. Risk: medium, 2 ms is likely fine, 4 and more can make audio or pacing uneven. When to use: only to look for idle cost, 2 first. Needs the rebuilt freak-play.exe (loop 8d code).",
+   "kind": "choice",
+   "name": "VICTORY_TIMER_MS",
+   "default": "",
+   "values": [
+    {
+     "value": "",
+     "label": "1 ms (default)"
+    },
+    {
+     "value": "2",
+     "label": "2 ms"
+    },
+    {
+     "value": "4",
+     "label": "4 ms"
+    }
+   ],
+   "presets": {
+    "low": "",
+    "medium": "",
+    "high": ""
+   },
+   "effect": "cpu",
+   "risk": "needs-test",
+   "level": "advanced",
+   "requires": "",
+   "shader_cache": false
+  }
+ ]
+}

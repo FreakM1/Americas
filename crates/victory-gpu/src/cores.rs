@@ -354,6 +354,7 @@ fn ask(what: &str, from: u32) {
         GetCurrentThreadId, OpenThread, THREAD_SET_LIMITED_INFORMATION,
     };
     place(what);
+    crate::loop8d::ideal(what);
     if stage() < from {
         return;
     }

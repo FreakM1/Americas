@@ -2591,9 +2591,15 @@ pub(crate) fn change_over() {
         return;
     }
     let started = std::time::Instant::now();
+    let mut turns = 0u32;
     while changes() == now && started.elapsed().as_millis() < 2 {
         for _ in 0..50 {
             std::hint::spin_loop();
+        }
+        turns += 1;
+        // `VICTORY_SPIN_POLITE=1` only: gives way every 8th round.
+        if crate::loop8d::polite_on() && crate::loop8d::yield_at(turns, 64) {
+            std::thread::yield_now();
         }
     }
 }
