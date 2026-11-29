@@ -269,6 +269,7 @@ pub fn use_console_timers() {
         timeBeginPeriod(timer_ms());
     }
     ahead_of_other_programs();
+    crate::loop9h::apply_process();
 }
 
 /// The timer resolution asked for, in ms: 1, or `VICTORY_TIMER_MS` (1..=15; loop 8d: fewer timer

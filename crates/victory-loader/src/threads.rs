@@ -244,6 +244,9 @@ unsafe extern "system" fn on_thread(_: *mut c_void, reason: u32, _: *mut c_void)
     if EXITING.load(Ordering::SeqCst) {
         return; // our exit watchdog, or threads ending with the process
     }
+    if reason == DLL_THREAD_ATTACH {
+        crate::loop9h::opt_out_here();
+    }
     // A snapshot: title code may map and attach another DLL from here.
     let notify: Vec<_> = images()
         .iter()

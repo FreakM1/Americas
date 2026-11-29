@@ -1,0 +1,318 @@
+{
+ "version": 1,
+ "note": "Options of loop 9h (docs/notes-loop9h.md): operating-system scheduling effects (core masks, priorities, MMCSS, timers, power throttling, memory priority). Same schema as options-loop6.json. Defaults off. The launcher must load this file. All need the rebuilt freak-play.exe (loop 9h code). None changes the shader cache.",
+ "options": [
+  {
+   "id": "thread_log",
+   "tab": "performance",
+   "group": "cpu",
+   "suggested_group": "cpu",
+   "hardware": "any",
+   "label": "Log the title's thread plan (affinity, ideal processor, priority)",
+   "help": "What it does: logs, on target victory_gpu::loop2, every SetThreadAffinityMask, SetThreadIdealProcessor and SetThreadPriority call of the title (thread id, asked and applied value, whether Windows refused it) and after each one a per-core summary: how many title threads are pinned to one single core ('core 2 has 3 threads pinned to it alone' means three busy threads serialise on one core). Gain: none by itself; it shows whether the Xbox core masks (cores 0-7) land on the six cores of this PC as several threads on one core. Risk: low (one short line per call, 400 lines at most). Needs the rebuilt freak-play.exe (loop 9h code). Not measured.",
+   "kind": "toggle",
+   "name": "VICTORY_THREAD_LOG",
+   "default": "",
+   "values": [
+    {
+     "value": "",
+     "label": "Off (default)"
+    },
+    {
+     "value": "1",
+     "label": "On"
+    }
+   ],
+   "presets": {
+    "low": "",
+    "medium": "",
+    "high": ""
+   },
+   "effect": "fps",
+   "risk": "safe",
+   "level": "advanced",
+   "requires": "",
+   "shader_cache": false
+  },
+  {
+   "id": "affinity_remap",
+   "tab": "performance",
+   "group": "cpu",
+   "suggested_group": "cpu",
+   "hardware": "any",
+   "label": "Remap the title's core masks to the cores that exist",
+   "help": "What it does: the title pins its threads for 8 console cores and the calls used to reach Windows unchanged: a mask with core 6 or 7 made Windows refuse the whole call (the thread then runs on all cores) and a mask with one or two valid cores pinned busy threads onto the same core. 1 clips each mask to the existing cores (empty = all cores) and folds ideal processors n to n modulo the core count. 2 also frees (all cores) any thread whose mask covers fewer than half the cores. 3 ignores every affinity and ideal-processor request. Gain: no busy thread stuck behind another on one core; not measured. Risk: low-medium (a thread the title wanted apart from the others may share cores). Use VICTORY_THREAD_LOG=1 first to see if the plan has a crowded core. Needs the rebuilt freak-play.exe (loop 9h code). Not measured.",
+   "kind": "choice",
+   "name": "VICTORY_AFFINITY",
+   "default": "",
+   "values": [
+    {
+     "value": "",
+     "label": "Off (default)"
+    },
+    {
+     "value": "1",
+     "label": "1: clip to existing cores"
+    },
+    {
+     "value": "2",
+     "label": "2: also free narrow masks"
+    },
+    {
+     "value": "3",
+     "label": "3: ignore all affinity"
+    }
+   ],
+   "presets": {
+    "low": "",
+    "medium": "",
+    "high": ""
+   },
+   "effect": "cpu",
+   "risk": "experimental",
+   "level": "advanced",
+   "requires": "",
+   "shader_cache": false
+  },
+  {
+   "id": "priority_boost",
+   "tab": "performance",
+   "group": "cpu",
+   "suggested_group": "cpu",
+   "hardware": "any",
+   "label": "Dynamic priority boost: keep it for the title / turn it off",
+   "help": "What it does: Windows briefly raises a thread that wakes from a wait. 1 refuses the title's SetThreadPriorityBoost(disable) so its waiting threads keep the boost; 2 turns the boost off for the whole process. Gain: 1 only matters if the title disables it; 2 stops wake-up boosts from reordering threads on a full machine. Risk: 1 low; 2 medium (a thread that wakes may wait longer for a core). Needs the rebuilt freak-play.exe (loop 9h code). Not measured.",
+   "kind": "choice",
+   "name": "VICTORY_PRIORITY_BOOST",
+   "default": "",
+   "values": [
+    {
+     "value": "",
+     "label": "Off (default)"
+    },
+    {
+     "value": "1",
+     "label": "1: refuse the title's disable"
+    },
+    {
+     "value": "2",
+     "label": "2: off for the process"
+    }
+   ],
+   "presets": {
+    "low": "",
+    "medium": "",
+    "high": ""
+   },
+   "effect": "cpu",
+   "risk": "experimental",
+   "level": "advanced",
+   "requires": "",
+   "shader_cache": false
+  },
+  {
+   "id": "mmcss",
+   "tab": "performance",
+   "group": "cpu",
+   "suggested_group": "cpu",
+   "hardware": "any",
+   "label": "Join the multimedia scheduler class (Games / Pro Audio)",
+   "help": "What it does: the main thread and each title thread that sets its own priority or affinity join an MMCSS task, Games (1) or Pro Audio (2), which the system scheduler serves ahead of normal threads (and reserves CPU for background programs less). Only threads that call a hooked setter on themselves join; the translating threads of ours do not. Gain: fewer preemptions by other programs; not measured. Risk: low-medium (system service; the class may cap the share of a core it serves). Needs the rebuilt freak-play.exe (loop 9h code). Not measured.",
+   "kind": "choice",
+   "name": "VICTORY_MMCSS",
+   "default": "",
+   "values": [
+    {
+     "value": "",
+     "label": "Off (default)"
+    },
+    {
+     "value": "1",
+     "label": "1: Games"
+    },
+    {
+     "value": "2",
+     "label": "2: Pro Audio"
+    }
+   ],
+   "presets": {
+    "low": "",
+    "medium": "",
+    "high": ""
+   },
+   "effect": "cpu",
+   "risk": "experimental",
+   "level": "advanced",
+   "requires": "",
+   "shader_cache": false
+  },
+  {
+   "id": "timer_nt",
+   "tab": "performance",
+   "group": "cpu",
+   "suggested_group": "cpu",
+   "hardware": "any",
+   "label": "Finer system timer (NtSetTimerResolution, usually 0.5 ms)",
+   "help": "What it does: on top of timeBeginPeriod, asks ntdll for the finest timer tick the system has (usually 0.5 ms instead of 1 ms) so Sleep(1) loops and timed waits wake sooner. Gain: the title's Sleep(1) polls (streaming status, audio mixer) quantise less; costs a few more timer interrupts. Risk: low (slightly more power use). Log line 'NtSetTimerResolution'. Needs the rebuilt freak-play.exe (loop 9h code). Not measured.",
+   "kind": "toggle",
+   "name": "VICTORY_TIMER_NT",
+   "default": "",
+   "values": [
+    {
+     "value": "",
+     "label": "Off (default)"
+    },
+    {
+     "value": "1",
+     "label": "On"
+    }
+   ],
+   "presets": {
+    "low": "",
+    "medium": "",
+    "high": ""
+   },
+   "effect": "cpu",
+   "risk": "safe",
+   "level": "advanced",
+   "requires": "",
+   "shader_cache": false
+  },
+  {
+   "id": "process_class",
+   "tab": "performance",
+   "group": "cpu",
+   "suggested_group": "cpu",
+   "hardware": "any",
+   "label": "Process priority class high",
+   "help": "What it does: the process runs at HIGH instead of above normal priority class, so other programs' threads (browser, antivirus, overlays) get fewer turns on the six cores. Gain: fewer stalls when something else wakes; not measured. Risk: medium (a runaway thread of ours can starve the desktop; the window may feel less responsive). Needs the rebuilt freak-play.exe (loop 9h code). Not measured.",
+   "kind": "toggle",
+   "name": "VICTORY_PROCESS_CLASS",
+   "default": "",
+   "values": [
+    {
+     "value": "",
+     "label": "Off (default)"
+    },
+    {
+     "value": "high",
+     "label": "High"
+    }
+   ],
+   "presets": {
+    "low": "",
+    "medium": "",
+    "high": ""
+   },
+   "effect": "cpu",
+   "risk": "experimental",
+   "level": "advanced",
+   "requires": "",
+   "shader_cache": false
+  },
+  {
+   "id": "thread_throttle_off",
+   "tab": "performance",
+   "group": "cpu",
+   "suggested_group": "cpu",
+   "hardware": "any",
+   "label": "Opt every thread out of power throttling",
+   "help": "What it does: every thread of the process (ours and the title's) tells Windows 11 it must not be run in efficiency mode (ThreadPowerThrottling, execution speed). The process-wide opt-out is already always on; this overrides a thread that was throttled on its own. Gain: only if some thread was throttled anyway; not measured. Risk: low. Needs the rebuilt freak-play.exe (loop 9h code). Not measured.",
+   "kind": "toggle",
+   "name": "VICTORY_THREAD_THROTTLE_OFF",
+   "default": "",
+   "values": [
+    {
+     "value": "",
+     "label": "Off (default)"
+    },
+    {
+     "value": "1",
+     "label": "On"
+    }
+   ],
+   "presets": {
+    "low": "",
+    "medium": "",
+    "high": ""
+   },
+   "effect": "cpu",
+   "risk": "safe",
+   "level": "advanced",
+   "requires": "",
+   "shader_cache": false
+  },
+  {
+   "id": "memory_priority",
+   "tab": "performance",
+   "group": "cpu",
+   "suggested_group": "cpu",
+   "hardware": "any",
+   "label": "Process memory priority normal (5)",
+   "help": "What it does: sets the memory priority of the process to 5 (the default for a foreground program; a process started in the background or low gets 3 or lower and its pages are trimmed first). Gain: fewer soft faults for game memory under pressure. Risk: low. Needs the rebuilt freak-play.exe (loop 9h code). Not measured.",
+   "kind": "toggle",
+   "name": "VICTORY_MEMORY_PRIORITY",
+   "default": "",
+   "values": [
+    {
+     "value": "",
+     "label": "Off (default)"
+    },
+    {
+     "value": "1",
+     "label": "On"
+    }
+   ],
+   "presets": {
+    "low": "",
+    "medium": "",
+    "high": ""
+   },
+   "effect": "cpu",
+   "risk": "safe",
+   "level": "advanced",
+   "requires": "",
+   "shader_cache": false
+  },
+  {
+   "id": "working_set_mb",
+   "tab": "performance",
+   "group": "cpu",
+   "suggested_group": "cpu",
+   "hardware": "any",
+   "label": "Minimum working set (MB)",
+   "help": "What it does: asks Windows to keep at least this many MB of the process resident (SetProcessWorkingSetSize; the maximum is raised to match plus 256 MB). Gain: fewer pages trimmed while the world streams; not measured. Risk: medium (resident memory is taken from other programs; use a value well under free RAM). Needs the rebuilt freak-play.exe (loop 9h code). Not measured.",
+   "kind": "choice",
+   "name": "VICTORY_WORKING_SET_MB",
+   "default": "",
+   "values": [
+    {
+     "value": "",
+     "label": "Off (default)"
+    },
+    {
+     "value": "1024",
+     "label": "1024 MB"
+    },
+    {
+     "value": "2048",
+     "label": "2048 MB"
+    },
+    {
+     "value": "4096",
+     "label": "4096 MB"
+    }
+   ],
+   "presets": {
+    "low": "",
+    "medium": "",
+    "high": ""
+   },
+   "effect": "cpu",
+   "risk": "experimental",
+   "level": "advanced",
+   "requires": "",
+   "shader_cache": false
+  }
+ ]
+}
