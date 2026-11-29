@@ -79,8 +79,20 @@ To remove everything the installer added: run `Install-Freakshow.cmd -Uninstall`
 | **Game** | Your own complete copy | — |
 
 > [!WARNING]
-> The emulator uses a lot of memory. If you see missing textures (black clothes, for example), your **Windows page file** is probably too small: set it to “system managed” or a few tens of GB.
+> The emulator uses a lot of memory. If you see missing textures (black clothes, for example), your **Windows page file** is probably too small: set it to “system managed” or a few tens of GB (see [Programs you may need](#-programs-you-may-need)).
 
+## 📦 Programs you may need
+
+**Nothing else is required to play** besides Windows, a Direct3D 12 graphics driver and your own game files. Everything below is optional.
+
+| Program | Needed for | Download |
+|---|---|---|
+| **Graphics driver** (keep it up to date) | Everything | [NVIDIA](https://www.nvidia.com/Download/index.aspx) · [AMD](https://www.amd.com/en/support) · [Intel](https://www.intel.com/content/www/us/en/download-center/home.html) |
+| **Python 3.8 or newer** | Only the optional *PC keyboard icons* (once, to build them) | [python.org/downloads](https://www.python.org/downloads/windows/) — tick **“Add python.exe to PATH”** in the installer |
+| **Git** | Only if you prefer `git clone` to *Download ZIP* | [git-scm.com/download/win](https://git-scm.com/download/win) |
+| **Rust** + **Visual Studio Build Tools** (C++ workload and a Windows SDK) | Only to build the emulator yourself (`tools/Build-Release.cmd`) | [rustup.rs](https://rustup.rs) · [Build Tools](https://visualstudio.microsoft.com/visual-cpp-build-tools/) |
+
+**Bigger Windows page file (recommended).** The emulator can use more memory than your RAM. In Windows: *Start* → search **“Advanced system settings”** → **Settings** under *Performance* → **Advanced** → **Change** under *Virtual memory* → untick *Automatically manage…* → choose your game drive, **Custom size**, Initial and Maximum **32768 MB** (or more) → **Set** → **OK** → restart.
 ## 🎛️ Using it
 
 | Where | What it does |
@@ -218,6 +230,18 @@ Developers: `tools/Build-Native.cmd` builds an exe tuned for your CPU; `tools/Bu
 
 Para remover tudo o que o instalador criou: `Install-Freakshow.cmd -Uninstall` (o jogo nunca é tocado).
 
+## 📦 Programas que você pode precisar
+
+**Não é preciso mais nada para jogar**, além do Windows, do driver de vídeo com Direct3D 12 e dos arquivos do seu jogo. O resto é opcional.
+
+| Programa | Para quê | Download |
+|---|---|---|
+| **Driver de vídeo** (mantenha atualizado) | Tudo | [NVIDIA](https://www.nvidia.com/Download/index.aspx) · [AMD](https://www.amd.com/en/support) · [Intel](https://www.intel.com/content/www/us/en/download-center/home.html) |
+| **Python 3.8 ou mais novo** | Só os *ícones de teclado do PC* (opcional, uma vez, para gerá-los) | [python.org/downloads](https://www.python.org/downloads/windows/) — marque **“Add python.exe to PATH”** no instalador |
+| **Git** | Só se preferir `git clone` ao *Download ZIP* | [git-scm.com/download/win](https://git-scm.com/download/win) |
+| **Rust** + **Visual Studio Build Tools** (carga C++ e um Windows SDK) | Só para compilar o emulador você mesmo (`tools/Build-Release.cmd`) | [rustup.rs](https://rustup.rs) · [Build Tools](https://visualstudio.microsoft.com/visual-cpp-build-tools/) |
+
+**Arquivo de paginação maior (recomendado).** O emulador pode usar mais memória do que a sua RAM. No Windows: *Iniciar* → pesquise **“Configurações avançadas do sistema”** → **Configurações** em *Desempenho* → **Avançado** → **Alterar** em *Memória virtual* → desmarque *Gerenciar automaticamente…* → escolha o disco do jogo, **Tamanho personalizado**, Inicial e Máximo **32768 MB** (ou mais) → **Definir** → **OK** → reinicie.
 ## 🎛️ Como usar
 
 - **Tela inicial:** presets **VERY LOW · LOW · MEDIUM · HIGH · VERY HIGH · CUSTOM**. Cada opção tem um botão **ⓘ** que explica o que ela faz, o ganho e o risco.
