@@ -1803,7 +1803,8 @@ pub(crate) fn targets_room_kept() -> u64 {
     });
     // Every host texture's bytes less those of the copies the title fills.
     let targets = HOST_TEXTURES[1].load(Relaxed).saturating_sub(KINDS[1].load(Relaxed));
-    most.saturating_sub(targets)
+    // `VICTORY_QUEUE_ROOM_SHRINK` (loop 9i): the kept room shrinks once the targets stand still.
+    crate::loop9i::shrink(most.saturating_sub(targets), targets)
 }
 
 /// [`room`] as it was at most a tenth of a second ago, for a question

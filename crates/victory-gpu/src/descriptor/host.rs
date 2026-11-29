@@ -1222,7 +1222,14 @@ impl TextureQueue {
             if w.due <= frame {
                 c[1] += 1;
                 c[4] = c[4].max(frame.saturating_sub(w.written));
-                let class = if w.looks > 0 || w.mapped > 0 { &mut due.again } else { &mut due.fresh };
+                let class = if crate::loop9i::hopeless(w.looks, w.mapped) {
+                    // (`VICTORY_QUEUE_HOPELESS`, loop 9i: served after the others.)
+                    &mut due.hopeless
+                } else if w.looks > 0 || w.mapped > 0 {
+                    &mut due.again
+                } else {
+                    &mut due.fresh
+                };
                 class.push((w.written, index, w.write));
             }
         }
@@ -1346,6 +1353,22 @@ impl TextureQueue {
         self.slots.get(&index).map_or(0, |w| w.mapped)
     }
 
+    /// For the loop 9i line (`VICTORY_QUEUE_LOG=1`): of the entries, those that waited for
+    /// memory `after` looks or more and never uploaded anything (hopeless), those held back
+    /// for lack of room on the card, and those due that were never looked at.
+    fn extra(&self, frame: u64, after: u8) -> [u64; 3] {
+        let mut c = [0, self.held.len() as u64, 0];
+        for w in self.slots.values() {
+            if w.mapped == 0 && w.looks >= after {
+                c[0] += 1;
+            }
+            if w.due <= frame && w.looks == 0 && w.mapped == 0 {
+                c[2] += 1;
+            }
+        }
+        c
+    }
+
     /// For the frame line: slots in the queue; of them due at `frame`;
     /// waiting for their memory (looked at, never uploaded); uploaded in
     /// part; and the frames the oldest due one has waited since its write.
@@ -1373,16 +1396,31 @@ impl TextureQueue {
 struct Due {
     again: Vec<(u64, u32, u64)>,
     fresh: Vec<(u64, u32, u64)>,
+    /// `VICTORY_QUEUE_HOPELESS` (loop 9i): looked at many times in a row with nothing
+    /// ever uploaded; served after every other kind. Empty when the switch is off.
+    hopeless: Vec<(u64, u32, u64)>,
 }
 
 impl Due {
     /// Up to `max` of them, in the order [`TextureQueue::due`] serves them.
     fn order(self, max: usize) -> Vec<(u32, u64)> {
-        let Due { mut again, mut fresh } = self;
+        self.order_ranked(max, |index| crate::loop9i::rank(index))
+    }
+
+    /// [`Due::order`] with a rank per slot (`VICTORY_QUEUE_WANTED`, loop 9i): within each
+    /// kind the slots of the lowest rank go first, the queue's order kept inside a rank.
+    /// With every rank equal it is the order as it was.
+    fn order_ranked(self, max: usize, rank: impl Fn(u32) -> u8) -> Vec<(u32, u64)> {
+        let Due { mut again, mut fresh, mut hopeless } = self;
         // By the number of the write, counted over the run.
         let newest_first = |a: &(u64, u32, u64), b: &(u64, u32, u64)| b.2.cmp(&a.2);
         again.sort_unstable_by(newest_first);
         fresh.sort_unstable_by(newest_first);
+        hopeless.sort_unstable_by(newest_first);
+        // (A stable sort: the newest-first order holds inside a rank.)
+        again.sort_by_key(|&(_, index, _)| rank(index));
+        fresh.sort_by_key(|&(_, index, _)| rank(index));
+        hopeless.sort_by_key(|&(_, index, _)| rank(index));
         let mut order: Vec<(u32, u64)> = again.iter().map(|&(_, index, write)| (index, write)).collect();
         let (mut new, mut old) = (0, fresh.len());
         while new < old && order.len() < max {
@@ -1393,6 +1431,7 @@ impl Due {
                 order.push((fresh[old].1, fresh[old].2));
             }
         }
+        order.extend(hopeless.iter().map(|&(_, index, write)| (index, write)));
         order.truncate(max);
         order
     }
@@ -2258,6 +2297,11 @@ impl HostHeap {
     /// See [`TextureQueue::hold`].
     pub(crate) fn texture_slot_held(&self, index: u32, write: u64, due: u64) {
         self.textures.lock().unwrap_or_else(|e| e.into_inner()).hold(index, write, due);
+    }
+
+    /// See [`TextureQueue::extra`].
+    pub(crate) fn texture_queue_extra(&self, frame: u64, after: u8) -> [u64; 3] {
+        self.textures.lock().unwrap_or_else(|e| e.into_inner()).extra(frame, after)
     }
 
     /// See [`TextureQueue::room`].
@@ -3871,6 +3915,9 @@ impl HostHeap {
             }
             if later && is_texture_view(&view) {
                 crate::loop8g::count(crate::loop8g::C::Waits);
+                // A draw asked for this slot while its texture has no host copy
+                // (`VICTORY_QUEUE_WANTED`, loop 9i).
+                crate::loop9i::want(index);
             }
             self.quick_is(index, 0);
             self.made.set(index, if later { 0 } else { key });
@@ -5650,6 +5697,54 @@ mod tests {
         // One big slot is never behind more than `share` small ones.
         let many: Vec<u64> = (0..50).map(|i| if i == 40 { 9 * MB } else { 1000 }).collect();
         assert!(priority_permutation(&many, MB, 3).iter().position(|&i| i == 40).unwrap() <= 3);
+    }
+
+    fn due_of(again: &[(u32, u64)], fresh: &[(u32, u64)], hopeless: &[(u32, u64)]) -> Due {
+        let make = |v: &[(u32, u64)]| v.iter().map(|&(i, w)| (w, i, w)).collect::<Vec<_>>();
+        Due { again: make(again), fresh: make(fresh), hopeless: make(hopeless) }
+    }
+
+    /// `VICTORY_QUEUE_HOPELESS` / `VICTORY_QUEUE_WANTED` (loop 9i): the hopeless come after the
+    /// others, wanted slots go first within their kind.
+    #[test]
+    fn hopeless_entries_are_served_last_and_wanted_ones_first() {
+        let due = due_of(&[(1, 10), (2, 11)], &[(3, 12), (4, 13), (5, 14)], &[(6, 15), (7, 16)]);
+        let slots: Vec<u32> = due.order_ranked(100, |_| 1).iter().map(|&(i, _)| i).collect();
+        assert_eq!(slots, vec![2, 1, 5, 3, 4, 7, 6]);
+        let due = due_of(&[(1, 10), (2, 11)], &[(3, 12), (4, 13), (5, 14)], &[(6, 15), (7, 16)]);
+        let slots: Vec<u32> = due.order_ranked(100, |i| u8::from(i != 3 && i != 7)).iter().map(|&(i, _)| i).collect();
+        assert_eq!(slots[..2], [2, 1]);
+        assert_eq!(slots[2], 3);
+        assert_eq!(slots[5..], [7, 6]);
+        let mut sorted = slots.clone();
+        sorted.sort_unstable();
+        assert_eq!(sorted, vec![1, 2, 3, 4, 5, 6, 7]);
+    }
+
+    #[test]
+    fn hopeless_entries_do_not_take_the_place_of_a_capped_pass() {
+        let due = due_of(&[], &[(3, 12), (4, 13)], &[(6, 15), (7, 16), (8, 17)]);
+        let slots: Vec<u32> = due.order_ranked(2, |_| 1).iter().map(|&(i, _)| i).collect();
+        assert_eq!(slots, vec![4, 3]);
+    }
+
+    /// The extra census of the loop 9i line: hopeless, held, never looked at.
+    #[test]
+    fn the_extra_census_counts_hopeless_held_and_new() {
+        let mut q = TextureQueue::default();
+        for i in 0..4u32 {
+            q.written(i, 1, 0, false);
+        }
+        let write = |q: &TextureQueue, i: u32| q.due(u64::MAX, 100).iter().find(|d| d.0 == i).unwrap().1;
+        for k in 0..6 {
+            let w = write(&q, 0);
+            q.later(0, w, 10 + k, 1);
+        }
+        let w = write(&q, 1);
+        q.hold(1, w, 1000);
+        let c = q.extra(5, 6);
+        // Slot 0: six looks. Slot 1: held (and not due). Slots 2 and 3: due, new.
+        assert_eq!(c, [1, 1, 2]);
     }
 
     /// `VICTORY_WAKE_WAITING`: a slot on a long back-off with nothing ever uploaded is due at

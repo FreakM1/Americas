@@ -3162,6 +3162,7 @@ impl State {
         let mut since_asked = 0u64;
         if !room {
             HEAP_TEXTURES_FULL.fetch_add(1, Ordering::Relaxed);
+            crate::loop9i::count(crate::loop9i::P::NoRoomPass);
             once!("textures picked by index: the card has no room for more; they wait");
         }
         let mut refused = 0;
@@ -3231,6 +3232,7 @@ impl State {
         for (count, now) in HEAP_TEXTURES_QUEUE.iter().zip(census) {
             count.store(now, Ordering::Relaxed);
         }
+        crate::loop9i::pass(host, frame, census, due.len(), room);
         // Where the card's memory is, and what the due slots would need
         // (`VICTORY_CARD_ACCOUNTING=1`; a line when the card first has no
         // room, and every five seconds after it).
@@ -3324,8 +3326,10 @@ impl State {
         for ((index, write), knew) in due.into_iter().zip(known) {
             if SPENT.load(Ordering::Relaxed) >= bytes_at_most || began.elapsed() > span {
                 served = false;
+                crate::loop9i::count(crate::loop9i::P::Cut);
                 break;
             }
+            crate::loop9i::count(crate::loop9i::P::Looked);
             // A placed texture whose memory is not mapped (not streamed in
             // yet, or streamed out again: the heap keeps tens of thousands
             // of such views) gets no host texture; looked at again soon (a
@@ -3427,6 +3431,7 @@ impl State {
                     HEAP_TEXTURES_AWAY.fetch_add(1, Ordering::Relaxed);
                     // Streamed out: what the slot showed is let go.
                     host.texture_slot_gone(index);
+                    crate::loop9i::count(crate::loop9i::P::Away);
                     tells.tell(index, write, Told::Later(frame, most));
                     continue;
                 }
@@ -3435,6 +3440,7 @@ impl State {
                 if mapped < len {
                     if mapped <= host.texture_slot_mapped(index) {
                         HEAP_TEXTURES_PARTLY[0].fetch_add(1, Ordering::Relaxed);
+                        crate::loop9i::count(crate::loop9i::P::NoMore);
                         tells.tell(index, write, Told::Later(frame, most));
                         continue;
                     }
@@ -3473,6 +3479,7 @@ impl State {
                     && heap.handle(index).is_some_and(|handle| host.texture_slot_made_from(index, handle));
                 if !has_its_texture {
                     refused += 1;
+                    crate::loop9i::count(crate::loop9i::P::Refused);
                     if full_card_pass() {
                         // Held back for the frames of about four seconds
                         // (`most`), or until the card has room; the pass

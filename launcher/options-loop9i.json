@@ -1,0 +1,150 @@
+{
+ "version": 1,
+ "note": "Options of loop 9i (docs/notes-loop9i.md): the texture queue that never drains (card room), its counters and its order. Same schema as options-loop7g.json. Defaults off. The launcher must load this file. All need the rebuilt freak-play.exe (loop 9i code). None changes the shader cache.",
+ "options": [
+  {
+   "id": "queue_log",
+   "tab": "performance",
+   "group": "advanced",
+   "suggested_group": "advanced",
+   "hardware": "any",
+   "label": "Log the texture queue: true length, due, hopeless, held for room, per-pass counts",
+   "help": "What it does: counters only, nothing changes. One line per frame-rate line (target victory_gpu::loop2, label TEXTURE QUEUE) with the real length of the queue of textures picked by index (the F3 panel stops at 9999), how many are due, never looked at, waiting for memory, hopeless, held back because the card has no room, the age of the oldest; per frame the passes (and how many found no room on the card), slots taken, looked at, put back for memory, refused for room, passes cut by their budget, and the null views made by cause. Gain: none by itself; it says whether the queue is stuck for lack of card room (passes without room close to passes) or for lack of memory. Risk: none. When to use: first, in the open world, before the others of this group. Needs the rebuilt freak-play.exe (loop 9i code).",
+   "kind": "toggle",
+   "name": "VICTORY_QUEUE_LOG",
+   "default": "",
+   "values": [
+    {
+     "value": "",
+     "label": "Off (default)"
+    },
+    {
+     "value": "1",
+     "label": "On"
+    }
+   ],
+   "presets": {
+    "low": "",
+    "medium": "",
+    "high": ""
+   },
+   "effect": "fps",
+   "risk": "safe",
+   "level": "advanced",
+   "requires": "",
+   "shader_cache": false
+  },
+  {
+   "id": "queue_room_shrink",
+   "tab": "performance",
+   "group": "advanced",
+   "suggested_group": "advanced",
+   "hardware": "any",
+   "label": "Give back the card room kept for render targets once they stand still",
+   "help": "What it does: the texture queue stops making host copies when the card's use plus 3 GB kept for render targets not made yet passes 90 percent of its budget. In the open world run that was read, targets held 1.2 GB and 1.9 GB was still kept, so the card 'had no room' at 5.7 of 6.95 GB with 9,700 textures (7.2 GB of title memory) waiting: black ground, water and clothes. With this on, once the bytes of the host's targets stood still for that many seconds (1 = 60) the kept room shrinks to a quarter. Gain: up to about 1.4 GB more textures made (a guess; the log line of QUEUE_LOG shows passes without room fall). Risk: medium; a target made later than that finds less room and the system may move card memory into the PC's (slower; earlier runs ended that way past the budget). When to use: with QUEUE_LOG, if its line shows most passes without room. Alternatives that exist: VICTORY_CARD_ROOM_FOR_TARGETS_MB, VICTORY_TEXTURE_ROOM_PERCENT, VICTORY_LEVELS_ON_DEMAND. Needs the rebuilt freak-play.exe (loop 9i code).",
+   "kind": "choice",
+   "name": "VICTORY_QUEUE_ROOM_SHRINK",
+   "default": "",
+   "values": [
+    {
+     "value": "",
+     "label": "Off (default)"
+    },
+    {
+     "value": "1",
+     "label": "1: after 60 s"
+    },
+    {
+     "value": "30",
+     "label": "30 s"
+    },
+    {
+     "value": "120",
+     "label": "120 s"
+    }
+   ],
+   "presets": {
+    "low": "",
+    "medium": "",
+    "high": ""
+   },
+   "effect": "quality",
+   "risk": "needs-test",
+   "level": "advanced",
+   "requires": "",
+   "shader_cache": false
+  },
+  {
+   "id": "queue_wanted",
+   "tab": "performance",
+   "group": "advanced",
+   "suggested_group": "advanced",
+   "hardware": "any",
+   "label": "Serve first the texture slots a draw is waiting for",
+   "help": "What it does: a slot a draw asked for while its texture had no host copy (the 'views waiting for a host copy') goes first within its kind when the pass picks which due slots to serve, for the next 8 frames, instead of the newest-written first. Gain: when the pass can serve only part of the queue (bytes cap, a card with a little room), the textures on screen come before those streamed in for later; not measured. Risk: low (order only). When to use: with QUEUE_ROOM_SHRINK or VICTORY_COMMIT_ADAPT, when the queue is long. Needs the rebuilt freak-play.exe (loop 9i code).",
+   "kind": "toggle",
+   "name": "VICTORY_QUEUE_WANTED",
+   "default": "",
+   "values": [
+    {
+     "value": "",
+     "label": "Off (default)"
+    },
+    {
+     "value": "1",
+     "label": "On"
+    }
+   ],
+   "presets": {
+    "low": "",
+    "medium": "",
+    "high": ""
+   },
+   "effect": "quality",
+   "risk": "needs-test",
+   "level": "advanced",
+   "requires": "",
+   "shader_cache": false
+  },
+  {
+   "id": "queue_hopeless",
+   "tab": "performance",
+   "group": "advanced",
+   "suggested_group": "advanced",
+   "hardware": "any",
+   "label": "Serve texture slots that never get memory after the others",
+   "help": "What it does: queue entries that waited for memory many looks in a row (1 = 6) and never uploaded anything are served after every other kind, so slots that can be made are not behind slots whose memory is not mapped. Their back-off is not changed. Gain: new textures reach the pass sooner when many entries wait for unmapped memory (the UNMAPPED figure on the F3 panel); not measured. Risk: low (order only). When to use: when UNMAPPED is high and the queue long. Needs the rebuilt freak-play.exe (loop 9i code).",
+   "kind": "choice",
+   "name": "VICTORY_QUEUE_HOPELESS",
+   "default": "",
+   "values": [
+    {
+     "value": "",
+     "label": "Off (default)"
+    },
+    {
+     "value": "1",
+     "label": "1: after 6 looks"
+    },
+    {
+     "value": "3",
+     "label": "After 3 looks"
+    },
+    {
+     "value": "12",
+     "label": "After 12 looks"
+    }
+   ],
+   "presets": {
+    "low": "",
+    "medium": "",
+    "high": ""
+   },
+   "effect": "quality",
+   "risk": "needs-test",
+   "level": "advanced",
+   "requires": "",
+   "shader_cache": false
+  }
+ ]
+}
