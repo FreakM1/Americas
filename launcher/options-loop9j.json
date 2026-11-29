@@ -1,0 +1,70 @@
+{
+ "version": 1,
+ "note": "Options of loop 9j (docs/notes-loop9j.md): work moved off the translator threads. Same schema as options-loop6.json. Defaults off. The launcher must load this file. Both need the rebuilt freak-play.exe (loop 9j code). None changes the shader cache.",
+ "options": [
+  {
+   "id": "copy_span",
+   "tab": "performance",
+   "group": "cpu",
+   "suggested_group": "cpu",
+   "hardware": "any",
+   "label": "Descriptor tables: one copy call per translated stream",
+   "help": "What it does: loop 9d sends the descriptor copies of each draw's tables in one D3D12 call per draw stage (15,000 to 20,000 calls a frame in the open world). This holds them for the whole stream a translator thread is translating (one list, one thread) and sends them in one call when the stream is done, or at 256. Same copies, same slots, sent before the list counts as translated; if the list is abandoned the held copies are dropped, not sent. Implies VICTORY_COPY_BATCH. Gain: some 15,000 driver calls fewer a frame; modest (a few ms of the 4,700 ms the bind phase takes in the log), not measured. Risk: low-medium (a copy sent later than before; reasoned from the code, never run). Logs a COPY SPAN line per frame. Needs the rebuilt freak-play.exe (loop 9j code). If textures look stale or wrong, turn it off first.",
+   "kind": "toggle",
+   "name": "VICTORY_COPY_SPAN",
+   "default": "",
+   "values": [
+    {
+     "value": "",
+     "label": "Off (default)"
+    },
+    {
+     "value": "1",
+     "label": "On"
+    }
+   ],
+   "presets": {
+    "low": "",
+    "medium": "",
+    "high": ""
+   },
+   "effect": "fps",
+   "risk": "experimental",
+   "level": "advanced",
+   "requires": "",
+   "shader_cache": false
+  },
+  {
+   "id": "bindless_probe",
+   "tab": "performance",
+   "group": "cpu",
+   "suggested_group": "cpu",
+   "hardware": "any",
+   "label": "Counters: how much a persistent descriptor heap would save",
+   "help": "What it does: counts, per frame, the entries of the fresh descriptor tables and how many distinct title views they show, and how many of those views were never seen before (a persistent heap, the bindless redesign in docs/notes-loop9j.md, would only have to write those). Changes nothing the card is given. Logs a BINDLESS PROBE line per frame. Gain: none, it measures. Risk: none for the picture; the probe reads every entry and takes a short lock, so the frame time itself gets slower while it is on. When to use: once, to decide whether the redesign is worth doing. Needs the rebuilt freak-play.exe (loop 9j code).",
+   "kind": "toggle",
+   "name": "VICTORY_BINDLESS_PROBE",
+   "default": "",
+   "values": [
+    {
+     "value": "",
+     "label": "Off (default)"
+    },
+    {
+     "value": "1",
+     "label": "On"
+    }
+   ],
+   "presets": {
+    "low": "",
+    "medium": "",
+    "high": ""
+   },
+   "effect": "fps",
+   "risk": "experimental",
+   "level": "advanced",
+   "requires": "",
+   "shader_cache": false
+  }
+ ]
+}

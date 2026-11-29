@@ -30,7 +30,7 @@ use windows::Win32::Graphics::Direct3D12::{D3D12_CPU_DESCRIPTOR_HANDLE, ID3D12Re
 /// `VICTORY_COPY_BATCH=1`.
 pub(crate) fn copy_batch_on() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| crate::switch::on("VICTORY_COPY_BATCH"))
+    *ON.get_or_init(|| crate::switch::on("VICTORY_COPY_BATCH") || crate::loop9j::span_on())
 }
 
 /// `VICTORY_RETIRE_BATCH=1`.
@@ -67,7 +67,7 @@ fn active() -> bool {
 /// Holds one copy of a descriptor (`from` to `to`, CBV/SRV/UAV) for [`take_copies`]. `false`:
 /// not batching, the caller copies. A full batch is `Some(true)`: the caller must send it.
 pub(crate) fn push_copy(to: D3D12_CPU_DESCRIPTOR_HANDLE, from: D3D12_CPU_DESCRIPTOR_HANDLE) -> Option<bool> {
-    if !copy_batch_on() || !active() {
+    if !copy_batch_on() || !(active() || crate::loop9j::in_span()) {
         return None;
     }
     COPIES
@@ -92,6 +92,25 @@ pub(crate) fn take_copies() -> Option<(Vec<D3D12_CPU_DESCRIPTOR_HANDLE>, Vec<D3D
     COUNT[0].fetch_add(1, Relaxed);
     COUNT[1].fetch_add(taken.0.len() as u64, Relaxed);
     Some(taken)
+}
+
+/// Whether this thread holds copies not sent yet.
+pub(crate) fn has_copies() -> bool {
+    COPIES.try_with(|c| !c.borrow().0.is_empty()).unwrap_or(false)
+}
+
+/// Throws away the copies this thread holds without sending them (loop 9j: the list they were
+/// for is gone). `true` if there were any.
+pub(crate) fn drop_copies() -> bool {
+    COPIES
+        .try_with(|c| {
+            let mut c = c.borrow_mut();
+            let any = !c.0.is_empty();
+            c.0.clear();
+            c.1.clear();
+            any
+        })
+        .unwrap_or(false)
 }
 
 /// Holds a resource a slot let go of, numbered `started`, for [`flush_retired`]. `false`: not

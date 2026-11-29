@@ -4741,6 +4741,13 @@ impl State {
                 });
                 crate::loop9f::made(n, why, content, recording);
             }
+            if crate::loop9j::probe_on() {
+                // (Loop 9j: what a persistent heap would have to write for these entries.)
+                crate::loop9j::table(n, group.has_cbv);
+                for k in 0..n {
+                    crate::loop9j::entry(crate::descriptor::record_at(table + u64::from(k) * 32));
+                }
+            }
             // The whole range: a shader may index past the entries its
             // used-resource list names (descriptor arrays).
             let entries_at = crate::loop9b::start();
@@ -4855,7 +4862,7 @@ impl State {
             made.push((slot, first * 32));
         }
         // (Loop 9d: what the table held is sent, in one call and under one lock.)
-        crate::descriptor::host::flush_listed_copies();
+        crate::loop9j::table_end();
         crate::host::flush_retired_batch();
         crate::loop9d::end();
         if stats != [0; crate::loop6::TABLE_COUNTS] && crate::loop6::profile() {

@@ -268,7 +268,11 @@ impl Recording {
                 (chunk, inner.back as This)
             };
             let began = std::time::Instant::now();
+            // (`VICTORY_COPY_SPAN`, loop 9j: the descriptor copies of the stream's tables are sent
+            // once, here, before the recording can be called translated.)
+            crate::loop9j::span_begin();
             let (calls, closed) = translate(back, &chunk, &self.uav_open, &self.carry, || self.abandoned.load(Acquire));
+            crate::loop9j::span_end(self.abandoned.load(Acquire));
             STATS[0].fetch_add(calls, Relaxed);
             STATS[1].fetch_add(began.elapsed().as_micros() as u64, Relaxed);
             let mut inner = crate::loop9c::lock(crate::loop9c::Lock::Inner, &self.inner);
