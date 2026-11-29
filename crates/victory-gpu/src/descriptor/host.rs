@@ -1955,6 +1955,30 @@ fn null_sampler(at: D3D12_CPU_DESCRIPTOR_HANDLE) {
     unsafe { host.device.CreateSampler(&desc, at) };
 }
 
+/// The first of `n` consecutive free slots of `taken` (`false`: free) in
+/// `[cursor, end)` and then in `[0, second_end)`, a run being in one of the
+/// two, not across: what walking the slots one by one with a count of the
+/// free ones in a row finds, skipping the taken ones and the free ones a run
+/// at a time (a fragmented heap was walked slot by slot, 19,000 times a
+/// frame, with the heap's lock held).
+fn first_free_run(taken: &[bool], cursor: usize, end: usize, second_end: usize, n: usize) -> Option<usize> {
+    for (low, high) in [(cursor, end), (0, second_end)] {
+        let mut at = low;
+        while at < high {
+            let Some(free) = taken[at..high].iter().position(|&slot| !slot) else {
+                break;
+            };
+            let start = at + free;
+            let len = taken[start..high].iter().position(|&slot| slot).unwrap_or(high - start);
+            if len >= n {
+                return Some(start);
+            }
+            at = start + len;
+        }
+    }
+    None
+}
+
 impl HostHeap {
     /// `n` consecutive free dynamic slots (view heaps only), taken until
     /// [`HostHeap::release`]: the first's index.
@@ -1976,22 +2000,7 @@ impl HostHeap {
         let cursor = *next as usize;
         let end = self.dynamic as usize;
         let second_end = cursor.saturating_add(n.saturating_sub(1)).min(end);
-        let starts = (cursor..end).chain(0..second_end);
-        let mut run = 0;
-        let mut found = None;
-        let mut last = usize::MAX;
-        for at in starts.take(if enough { usize::MAX } else { 0 }) {
-            // A run cannot wrap past the end.
-            if at != last.wrapping_add(1) {
-                run = 0;
-            }
-            last = at;
-            run = if taken[at] { 0 } else { run + 1 };
-            if run == n {
-                found = Some(at + 1 - n);
-                break;
-            }
-        }
+        let found = if enough { first_free_run(taken, cursor, end, second_end, n) } else { None };
         let Some(first) = found else {
             if enough {
                 self.too_long.fetch_min(n as u32, std::sync::atomic::Ordering::Relaxed);
@@ -6512,5 +6521,51 @@ mod bake_flip_tests {
         assert_eq!(cb1(), None);
         drop(cb2);
         assert!(take_pending_list_flip(id2).is_none(), "dropping uncalled closure cleans up entry");
+    }
+}
+
+#[cfg(test)]
+mod free_run_tests {
+    use super::first_free_run;
+
+    /// The slot-by-slot walk it replaces.
+    fn walked(taken: &[bool], cursor: usize, end: usize, second_end: usize, n: usize) -> Option<usize> {
+        let starts = (cursor..end).chain(0..second_end);
+        let mut run = 0;
+        let mut last = usize::MAX;
+        for at in starts {
+            if at != last.wrapping_add(1) {
+                run = 0;
+            }
+            last = at;
+            run = if taken[at] { 0 } else { run + 1 };
+            if run == n {
+                return Some(at + 1 - n);
+            }
+        }
+        None
+    }
+
+    #[test]
+    fn a_free_run_is_found_where_walking_finds_it() {
+        let mut seed = 99u64;
+        let mut next = move |most: u64| {
+            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            (seed >> 33) % most
+        };
+        for round in 0..3000 {
+            let end = 1 + next(300) as usize;
+            // From mostly taken to mostly free.
+            let free = next(100);
+            let taken: Vec<bool> = (0..end + 3).map(|_| next(100) >= free).collect();
+            let cursor = next(end as u64) as usize;
+            let n = 1 + next(if round % 3 == 0 { 40 } else { 6 }) as usize;
+            let second_end = cursor.saturating_add(n.saturating_sub(1)).min(end);
+            assert_eq!(
+                first_free_run(&taken, cursor, end, second_end, n),
+                walked(&taken, cursor, end, second_end, n),
+                "{taken:?} cursor {cursor} end {end} n {n}"
+            );
+        }
     }
 }

@@ -1237,6 +1237,30 @@ impl Blocks {
         self.word(block / 64) >> (block % 64) & 1 != 0
     }
 
+    /// Whether every block of `[first, last)` is in the set: what
+    /// `range(first..last).count() == last - first` says, a word at a time
+    /// and with no walk through the blocks one by one (the guards' lock is
+    /// held meanwhile: [`guard`] asks it of ranges of thousands of blocks).
+    fn all(&self, first: usize, last: usize) -> bool {
+        let mut at = first;
+        while at < last {
+            let piece = at / Blocks::IN_PIECE;
+            let base = piece * Blocks::IN_PIECE;
+            let end = last.min(base + Blocks::IN_PIECE);
+            let Some(words) = self.0.get(&piece) else {
+                return false;
+            };
+            for word in (at - base) / 64..(end - base).div_ceil(64) {
+                let wanted = in_word(base + word * 64, at, end);
+                if words[word] & wanted != wanted {
+                    return false;
+                }
+            }
+            at = end;
+        }
+        true
+    }
+
     /// Whether it was not there.
     fn insert(&mut self, block: usize) -> bool {
         let piece = self.0.entry(block / Blocks::IN_PIECE).or_insert_with(|| Box::new([0; Blocks::WORDS]));
@@ -1257,9 +1281,19 @@ impl Blocks {
         was != *word
     }
 
+    /// Every block of `blocks`, a word at a time: one look at the map a piece
+    /// of 4 GiB, not one a block (the same set as inserting them one by one).
     fn insert_all(&mut self, blocks: std::ops::Range<usize>) {
-        for block in blocks {
-            self.insert(block);
+        let (mut at, last) = (blocks.start, blocks.end);
+        while at < last {
+            let piece = at / Blocks::IN_PIECE;
+            let base = piece * Blocks::IN_PIECE;
+            let end = last.min(base + Blocks::IN_PIECE);
+            let words = self.0.entry(piece).or_insert_with(|| Box::new([0; Blocks::WORDS]));
+            for word in (at - base) / 64..(end - base).div_ceil(64) {
+                words[word] |= in_word(base + word * 64, at, end);
+            }
+            at = end;
         }
     }
 
@@ -1417,7 +1451,31 @@ struct Guards {
     /// these are looked up.)
     aliased: Blocks,
     /// Blocks opened by a write fault, and when ([`rest`]).
-    opened: std::collections::HashMap<usize, (std::time::Instant, std::time::Duration), std::hash::BuildHasherDefault<PageHash>>,
+    opened: Opened,
+}
+
+/// What [`Guards::opened`] holds.
+type Opened = std::collections::HashMap<usize, (std::time::Instant, std::time::Duration), std::hash::BuildHasherDefault<PageHash>>;
+
+/// Takes out of `opened` the blocks of `range` that rest for longer than the
+/// first, short rest ([`hot`]): the same as
+/// `opened.retain(|block, (_, hot)| hot.is_zero() || !range.contains(block))`,
+/// looked up block by block where the range is shorter than the map (that was
+/// a walk through up to 8,192 entries at every change of what title memory
+/// shows, under the guards' lock).
+fn forget_hot(opened: &mut Opened, range: &std::ops::Range<usize>) {
+    if opened.is_empty() {
+        return;
+    }
+    if range.len() < opened.len() {
+        for block in range.clone() {
+            if opened.get(&block).is_some_and(|(_, hot)| !hot.is_zero()) {
+                opened.remove(&block);
+            }
+        }
+    } else {
+        opened.retain(|block, (_, hot)| hot.is_zero() || !range.contains(block));
+    }
 }
 
 impl Guards {
@@ -1695,33 +1753,37 @@ fn guard(start: usize, end: usize) -> Option<Vec<usize>> {
     // runtime's. Windows is asked with the lock not held (the range is, no
     // other thread asks about it: `ASKING`); what the runtime tells meanwhile
     // takes the block out of the set, and it is looked at as any other.
-    let unsure: Vec<usize> = {
-        let g = guards_timed();
-        if g.clean.range(first..last).count() == last - first && !BESIDE.any(first, last) {
-            // Nothing written, mapped or new since the range was last taken.
-            #[cfg(feature = "diagnostics")]
-            tally(3, 1);
-            return Some(Vec::new());
-        }
-        g.absent.range(first..last).filter(|block| !g.held.contains(*block)).collect()
-    };
-    let mut came: Vec<(usize, bool)> = Vec::new();
-    let mut uncommitted_until = first;
-    for block in unsure {
-        // One question for the blocks of a region.
-        if block >= uncommitted_until {
-            uncommitted_until = uncommitted_end(block);
-            #[cfg(feature = "diagnostics")]
-            tally(9, 1);
-        }
-        if block >= uncommitted_until {
-            // The hole may have been given up, and its address be the
-            // title's heap's, or code's, now: not ours to guard.
-            came.push((block, is_view(block * BLOCK, (block + 1) * BLOCK)));
-        }
-    }
-    let rest = rest();
+    // (Where there are no holes to ask about, the lock that looked at the
+    // range's notes goes on to do the rest of it: one taking of it, not two,
+    // for each of a frame's hundreds of askings.)
     let mut g = guards_timed();
+    if g.clean.all(first, last) && !BESIDE.any(first, last) {
+        // Nothing written, mapped or new since the range was last taken.
+        #[cfg(feature = "diagnostics")]
+        tally(3, 1);
+        return Some(Vec::new());
+    }
+    let unsure: Vec<usize> = g.absent.range(first..last).filter(|block| !g.held.contains(*block)).collect();
+    let mut came: Vec<(usize, bool)> = Vec::new();
+    let rest = rest();
+    if !unsure.is_empty() || !guard_one_lock() {
+        drop(g);
+        let mut uncommitted_until = first;
+        for block in unsure {
+            // One question for the blocks of a region.
+            if block >= uncommitted_until {
+                uncommitted_until = uncommitted_end(block);
+                #[cfg(feature = "diagnostics")]
+                tally(9, 1);
+            }
+            if block >= uncommitted_until {
+                // The hole may have been given up, and its address be the
+                // title's heap's, or code's, now: not ours to guard.
+                came.push((block, is_view(block * BLOCK, (block + 1) * BLOCK)));
+            }
+        }
+        g = guards_timed();
+    }
     #[cfg(feature = "diagnostics")]
     tally(4, 1);
     for &(block, view) in &came {
@@ -1779,6 +1841,16 @@ fn guard(start: usize, end: usize) -> Option<Vec<usize>> {
     #[cfg(feature = "diagnostics")]
     crate::faultbook::note(crate::faultbook::What::Asked, first, last, written.len() as u64);
     Some(written)
+}
+
+/// Whether [`guard`] goes on under the lock that looked at a range's notes
+/// when there are no holes to ask Windows about (`VICTORY_GUARD_ONE_LOCK=1`;
+/// off: it lets go and takes it again, as before). One taking of the lock for
+/// each of a frame's hundreds of askings, and no moment between for another
+/// thread's change of the notes.
+fn guard_one_lock() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| crate::switch::on("VICTORY_GUARD_ONE_LOCK"))
 }
 
 /// Whether `[start, end)` is view memory. The title's views lie in
@@ -1860,8 +1932,13 @@ pub(crate) static ALIASES: [std::sync::atomic::AtomicU64; 3] = [const { std::syn
 /// it), a write through it would not be seen: that block is not clean, and
 /// told as written at every asking, until it can. Whether all are covered.
 fn cover(g: &mut Guards, from: usize, to: usize) -> bool {
+    let pages = elsewhere(from * BLOCK, (to - from) * BLOCK);
+    // (`VICTORY_COVER_RUNS=1`) The other views of a run of pages are most
+    // often a run of pages too: one change of protection for it, not one
+    // each, under the lock the title's faults wait for.
+    let made = if cover_runs() { protect_aliases(g, &pages) } else { Vec::new() };
     let mut all = true;
-    for (page, others) in elsewhere(from * BLOCK, (to - from) * BLOCK) {
+    for (page, others) in pages {
         let block = page / BLOCK;
         if !g.protected.contains(block) {
             continue; // not there, or not ours to guard
@@ -1871,7 +1948,11 @@ fn cover(g: &mut Guards, from: usize, to: usize) -> bool {
         g.aliased.insert(block);
         let mut covered = true;
         for other in others {
-            covered &= protect_alias(g, other / BLOCK);
+            let other = other / BLOCK;
+            covered &= match made.binary_search_by_key(&other, |m| m.0) {
+                Ok(at) => made[at].1,
+                Err(_) => protect_alias(g, other),
+            };
         }
         if !covered {
             all = false;
@@ -1921,6 +2002,136 @@ fn protect_alias(g: &mut Guards, block: usize) -> bool {
     }
     PROTECTED.clear(block);
     false
+}
+
+/// Whether the other views of pages are made read-only a run of blocks at a
+/// time ([`protect_aliases`]) and blocks are opened a run at a time
+/// ([`unguard`]) (`VICTORY_COVER_RUNS=1`; off unless asked for).
+///
+/// A change of protection is some 5 to 14 us in the game's process, one at a
+/// time whoever asks, and the guards' lock is held for each (the title's
+/// faults wait for it: 250 waits and 62 ms a frame, log of 29/11). The other
+/// views of a run of pages are a run of pages too (a heap mapped twice), and
+/// were one change each. Where the whole run is one region of one protection
+/// ([`region_is`]) it is one change for the run; where it is not, block by
+/// block as before. The same blocks end up read-only (or open).
+fn cover_runs() -> bool {
+    #[cfg(test)]
+    if let Some(on) = COVER_RUNS_IN_TEST.get() {
+        return on;
+    }
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| crate::switch::on("VICTORY_COVER_RUNS"))
+}
+
+#[cfg(test)]
+thread_local! {
+    /// [`cover_runs`], for what this thread does.
+    static COVER_RUNS_IN_TEST: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
+    /// Runs made in one change of protection by this thread.
+    static COVER_RUNS_MADE: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+}
+
+/// Whether the `count` blocks from `first` are one region of committed memory
+/// whose protection is `protection` throughout: a change of protection for
+/// all of them changes nothing that is not ours, and takes no other view.
+fn region_is(first: usize, count: usize, protection: u32) -> bool {
+    use windows_sys::Win32::System::Memory::{MEM_COMMIT, MEMORY_BASIC_INFORMATION, VirtualQuery};
+    // SAFETY: plain data filled in by the query.
+    let mut info: MEMORY_BASIC_INFORMATION = unsafe { std::mem::zeroed() };
+    // SAFETY: a valid out pointer of the right size.
+    let n = unsafe { VirtualQuery((first * BLOCK) as *const _, &mut info, size_of_val(&info)) };
+    n != 0
+        && info.State == MEM_COMMIT
+        && info.Protect == protection
+        && (info.BaseAddress as usize) == first * BLOCK
+        && info.RegionSize >= count * BLOCK
+}
+
+/// [`protect_alias`] for the other views of the pages `pages`, as far as they
+/// can be made in runs ([`cover_runs`]): for each block that is the other
+/// view of a page of ours, in block order, whether it is read-only now.
+/// Blocks left out here (all of them, if there are fewer than two) are for
+/// [`protect_alias`] one by one.
+fn protect_aliases(g: &mut Guards, pages: &[(usize, Vec<usize>)]) -> Vec<(usize, bool)> {
+    let mut todo: Vec<usize> = pages
+        .iter()
+        .filter(|(page, _)| g.protected.contains(page / BLOCK))
+        .flat_map(|(_, others)| others.iter().map(|other| other / BLOCK))
+        .collect();
+    todo.sort_unstable();
+    todo.dedup();
+    if todo.len() < 2 {
+        return Vec::new();
+    }
+    let rest = rest();
+    let mut made: Vec<(usize, bool)> = Vec::with_capacity(todo.len());
+    let mut run: Vec<usize> = Vec::new();
+    for block in todo {
+        g.aliased.insert(block);
+        let known = if g.protected.contains(block) {
+            Some(true)
+        } else if g.left_alone(block) || g.rests(block, rest) {
+            Some(false)
+        } else {
+            None
+        };
+        if known.is_some() || run.last().is_some_and(|&last| last + 1 != block) {
+            protect_alias_run(g, &mut run, &mut made);
+        }
+        match known {
+            Some(covered) => made.push((block, covered)),
+            None => run.push(block),
+        }
+    }
+    protect_alias_run(g, &mut run, &mut made);
+    made
+}
+
+/// [`protect_aliases`]'s run of blocks that are none of them read-only, left
+/// alone or at rest, in order: made read-only together if they are one region
+/// of read-write memory, else one by one. `run` is empty after.
+fn protect_alias_run(g: &mut Guards, run: &mut Vec<usize>, made: &mut Vec<(usize, bool)>) {
+    use windows_sys::Win32::System::Memory::{PAGE_READONLY, PAGE_READWRITE, VirtualProtect};
+    let blocks = std::mem::take(run);
+    if blocks.len() >= 2 && region_is(blocks[0], blocks.len(), PAGE_READWRITE) {
+        let (at, bytes) = (blocks[0] * BLOCK, blocks.len() * BLOCK);
+        // Ahead of the protection.
+        for &block in &blocks {
+            PROTECTED.set(block);
+        }
+        let mut old = 0;
+        #[cfg(feature = "diagnostics")]
+        let started = std::time::Instant::now();
+        // SAFETY: title view memory; only its protection changes.
+        let done = unsafe { VirtualProtect(at as *const _, bytes, PAGE_READONLY, &mut old) } != 0;
+        #[cfg(feature = "diagnostics")]
+        {
+            tally(5, blocks.len() as u64);
+            tally(8, started.elapsed().as_nanos() as u64);
+        }
+        if done && old == PAGE_READWRITE {
+            #[cfg(test)]
+            COVER_RUNS_MADE.set(COVER_RUNS_MADE.get() + 1);
+            for &block in &blocks {
+                g.protected.insert(block);
+                #[cfg(feature = "diagnostics")]
+                crate::faultbook::note(crate::faultbook::What::Alias, block, 0, 0);
+                made.push((block, true));
+            }
+            return;
+        }
+        if done {
+            // SAFETY: as above.
+            unsafe { VirtualProtect(at as *const _, bytes, old, &mut old) };
+        }
+        for &block in &blocks {
+            PROTECTED.clear(block);
+        }
+    }
+    for block in blocks {
+        made.push((block, protect_alias(g, block)));
+    }
 }
 
 /// [`protect`] for one range, without the other views of its pages.
@@ -2040,6 +2251,47 @@ fn open(g: &mut Guards, start: usize, end: usize) -> usize {
     here
 }
 
+/// [`unguard`]'s protections for the runs of `blocks` (as far as `cover_runs`
+/// goes): each run of consecutive blocks that is one region of read-only memory
+/// is made writable with one change; the blocks that are not in such a run
+/// are returned, for one by one.
+fn open_in_runs(blocks: &[usize]) -> Vec<usize> {
+    use windows_sys::Win32::System::Memory::{PAGE_READONLY, PAGE_READWRITE, VirtualProtect};
+    let mut sorted = blocks.to_vec();
+    sorted.sort_unstable();
+    sorted.dedup();
+    let mut left: Vec<usize> = Vec::new();
+    let mut from = 0;
+    while from < sorted.len() {
+        let mut to = from + 1;
+        while to < sorted.len() && sorted[to] == sorted[to - 1] + 1 {
+            to += 1;
+        }
+        let (first, count) = (sorted[from], to - from);
+        let mut done = false;
+        if count >= 2 && region_is(first, count, PAGE_READONLY) {
+            let mut old = 0;
+            // SAFETY: blocks we made read-only.
+            done = unsafe { VirtualProtect((first * BLOCK) as *const _, count * BLOCK, PAGE_READWRITE, &mut old) } != 0;
+            if done && old != PAGE_READONLY {
+                // Not what we left there: as it was (and each block looked at by itself).
+                // SAFETY: as above.
+                unsafe { VirtualProtect((first * BLOCK) as *const _, count * BLOCK, old, &mut old) };
+                done = false;
+            }
+        }
+        if done {
+            #[cfg(test)]
+            COVER_RUNS_MADE.set(COVER_RUNS_MADE.get() + 1);
+            (first..first + count).for_each(|block| PROTECTED.clear(block));
+        } else {
+            left.extend_from_slice(&sorted[from..to]);
+        }
+        from = to;
+    }
+    left
+}
+
 /// Gives write access back to `blocks`, guarded ones.
 fn unguard(g: &mut Guards, blocks: &[usize]) {
     use windows_sys::Win32::System::Memory::{PAGE_READONLY, PAGE_READWRITE, VirtualProtect};
@@ -2052,7 +2304,10 @@ fn unguard(g: &mut Guards, blocks: &[usize]) {
         g.clean.remove(block);
         PUBLISHED.clear(block);
     }
-    for &block in blocks {
+    // (`VICTORY_COVER_RUNS=1`) Runs of blocks that are one region of
+    // read-only memory are opened with one change of protection each.
+    let left = if cover_runs() && blocks.len() >= 2 { Some(open_in_runs(blocks)) } else { None };
+    for &block in left.as_deref().unwrap_or(blocks) {
         let mut old = 0;
         // SAFETY: a block we made read-only.
         unsafe {
@@ -2589,7 +2844,7 @@ fn title_memory_changed(at: usize, len: usize) -> std::sync::MutexGuard<'static,
     }
     // What the title wrote again and again there is other memory now ([`hot`]).
     if hot().is_some() {
-        g.opened.retain(|block, (_, hot)| hot.is_zero() || !range.contains(block));
+        forget_hot(&mut g.opened, &range);
     }
     let aliased: Vec<usize> = g.aliased.range(range).collect();
     for block in aliased {
@@ -3518,6 +3773,111 @@ mod tests {
         writing(other + BLOCK / 2, BLOCK);
         assert_eq!(guard(guarded, guarded + SIZE), Some(vec![pages(0), pages(1)]));
         drop_views(section, &[guarded, other], SIZE);
+    }
+
+    /// `Blocks::all` says what counting the range says, and `insert_all` makes
+    /// the set that inserting one by one makes, across the edges of a piece.
+    #[test]
+    fn blocks_are_counted_and_inserted_as_one_by_one() {
+        let mut seed = 0x9e37_79b9_7f4a_7c15u64;
+        let mut next = move || {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed
+        };
+        let edge = Blocks::IN_PIECE;
+        for round in 0..300 {
+            let base = [0, 5, edge - 70, edge - 3, 3 * edge - 130][round % 5];
+            let mut fast = Blocks::new();
+            let mut slow = Blocks::new();
+            for _ in 0..4 {
+                let from = base + (next() % 200) as usize;
+                let to = from + (next() % 260) as usize;
+                fast.insert_all(from..to);
+                for block in from..to {
+                    slow.insert(block);
+                }
+            }
+            // Some holes.
+            for _ in 0..(next() % 4) {
+                let block = base + (next() % 400) as usize;
+                fast.remove(block);
+                slow.remove(block);
+            }
+            assert_eq!(fast.range(..).collect::<Vec<_>>(), slow.range(..).collect::<Vec<_>>());
+            for _ in 0..40 {
+                let first = base + (next() % 420) as usize;
+                let last = first + (next() % 300) as usize;
+                let counted = fast.range(first..last).count() == last - first;
+                assert_eq!(fast.all(first, last), counted, "{first}..{last}");
+            }
+        }
+        assert!(Blocks::new().all(7, 7));
+        assert!(!Blocks::new().all(7, 8));
+    }
+
+    /// Forgetting the blocks of a range that rest long is what `retain` of
+    /// them does, whichever of the range and the map is the shorter.
+    #[test]
+    fn hot_blocks_are_forgotten_as_retain_forgets_them() {
+        let now = std::time::Instant::now();
+        let long = std::time::Duration::from_millis(40);
+        let mut seed = 12345u64;
+        let mut next = move || {
+            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            (seed >> 33) as usize
+        };
+        for round in 0..200 {
+            let mut one = Opened::default();
+            for _ in 0..(round % 50) * 4 {
+                let hot = if next() % 2 == 0 { std::time::Duration::ZERO } else { long };
+                one.insert(next() % 300, (now, hot));
+            }
+            let mut two = one.clone();
+            let from = next() % 300;
+            let range = from..from + next() % 120;
+            forget_hot(&mut one, &range);
+            two.retain(|block, (_, hot)| hot.is_zero() || !range.contains(block));
+            let mut a: Vec<_> = one.into_iter().map(|(b, (_, h))| (b, h)).collect();
+            let mut b: Vec<_> = two.into_iter().map(|(b, (_, h))| (b, h)).collect();
+            a.sort();
+            b.sort();
+            assert_eq!(a, b);
+        }
+    }
+
+    /// Other views made read-only, and blocks opened, in runs: the same
+    /// blocks read-only, the same open, as one by one; and the runs were made.
+    #[test]
+    fn views_covered_and_opened_in_runs_are_as_one_by_one() {
+        const N: usize = 6;
+        let run = |in_runs: bool| {
+            COVER_RUNS_IN_TEST.set(Some(in_runs));
+            COVER_RUNS_MADE.set(0);
+            let (section, one, two) = two_views(N * BLOCK);
+            assert!(guard(one, one + N * BLOCK).is_some());
+            let closed = |at: usize| (0..N).map(|k| !writable(at + k * BLOCK)).collect::<Vec<_>>();
+            let covered = (closed(one), closed(two));
+            // A write of the runtime's own through the other view, over some of the blocks.
+            writing(two + BLOCK, 3 * BLOCK);
+            let opened = (closed(one), closed(two));
+            // Taken again, and opened by what maps a view of its pages.
+            assert!(guard(one, one + N * BLOCK).is_some());
+            let again = (closed(one), closed(two));
+            let made = COVER_RUNS_MADE.get();
+            drop_views(section, &[one, two], N * BLOCK);
+            COVER_RUNS_IN_TEST.set(None);
+            (covered, opened, again, made)
+        };
+        let (before, after) = (run(false), run(true));
+        assert_eq!(before.0, after.0);
+        assert_eq!(before.1, after.1);
+        assert_eq!(before.2, after.2);
+        assert_eq!(before.3, 0);
+        assert!(after.3 > 0, "runs were made in one change");
+        assert!(after.0.0.iter().all(|&closed| closed) && after.0.1.iter().all(|&closed| closed));
+        assert!(after.1.1[1..4].iter().all(|&closed| !closed));
     }
 
     /// Both views of the pages are checked, each for a copy of its own
