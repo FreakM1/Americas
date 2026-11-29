@@ -55,18 +55,62 @@ fn sample_commit(now: u64) -> u64 {
     AVAILABLE_COMMIT.load(Ordering::Relaxed)
 }
 
+/// The commit headroom (MiB) under which no texture pass runs: 512, or
+/// `VICTORY_COMMIT_RESERVE_MB` (loop 7c). A bake keeps half of it, a new upload block
+/// twice. Lower values trade out-of-memory safety for textures that load on a PC
+/// whose commit limit sits only a few hundred MiB over its use.
+fn reserve_mib() -> u64 {
+    static RESERVE: OnceLock<u64> = OnceLock::new();
+    *RESERVE.get_or_init(|| {
+        let mib = parse_mib(std::env::var("VICTORY_COMMIT_RESERVE_MB").ok().as_deref(), 512).max(32);
+        if mib != 512 {
+            tracing::info!(mib, "VICTORY_COMMIT_RESERVE_MB: commit headroom under which texture passes are refused");
+        }
+        mib
+    })
+}
+
 fn has_upload_reserve(commit: u64, bake: bool) -> bool {
+    has_upload_reserve_at(commit, bake, reserve_mib())
+}
+
+fn has_upload_reserve_at(commit: u64, bake: bool, reserve: u64) -> bool {
     // Keep a protective floor against Rust/game OOM aborts without starving
     // bindless world textures or one-shot ped decoration bakes when steady-state
     // commit headroom sits in the 1-4 GiB range on 32 GiB hosts.
-    commit >= if bake { 256 * MIB } else { 512 * MIB }
+    commit >= if bake { reserve / 2 * MIB } else { reserve * MIB }
 }
 
 fn has_growth_reserve(commit: u64, bake: bool) -> bool {
     // Growing a fresh 64 MiB upload block for speculative bindless prefetch
     // requires more headroom than reusing slices already committed inside the
     // staging pool.
-    commit >= if bake { 256 * MIB } else { 1024 * MIB }
+    let reserve = reserve_mib();
+    commit >= if bake { reserve / 2 * MIB } else { reserve * 2 * MIB }
+}
+
+/// Loop 7c, `VICTORY_COMMIT_TRICKLE=<floor MiB>` (unset or `0`: off): between that floor and
+/// the upload reserve the texture pass is not refused whole but admits one slot every
+/// 100 ms, so a PC that sits just under the reserve keeps showing something (a texture or
+/// two a few times a second) instead of black until the headroom comes back. Under the
+/// floor, as before, nothing. Hypothesis: the floor must stay clear of what the title
+/// allocates in a frame (a few hundred MiB).
+fn trickle_floor() -> u64 {
+    static FLOOR: OnceLock<u64> = OnceLock::new();
+    *FLOOR.get_or_init(|| {
+        let mib = parse_mib(std::env::var("VICTORY_COMMIT_TRICKLE").ok().as_deref(), 0);
+        if mib != 0 {
+            tracing::info!(mib, "VICTORY_COMMIT_TRICKLE: below the reserve one texture slot per 100 ms is still admitted down to this headroom");
+        }
+        mib * MIB
+    })
+}
+
+static TRICKLE_AT: AtomicU64 = AtomicU64::new(0);
+
+/// Whether one slot may pass under the reserve ([`trickle_floor`]): pure part, for testing.
+fn trickle_open(commit: u64, floor: u64, reserve: u64, now: u64, last: u64) -> bool {
+    floor != 0 && commit >= floor && commit < reserve && now >= last.saturating_add(100)
 }
 
 /// Leave commit for game allocations and submissions already in flight while
@@ -76,7 +120,13 @@ pub(crate) fn admit_texture_pass(bake: bool) -> bool {
     if now < RETRY_UPLOAD_AT.load(Ordering::Relaxed) {
         return false;
     }
-    has_upload_reserve(sample_commit(now), bake)
+    let commit = sample_commit(now);
+    if has_upload_reserve(commit, bake) {
+        return true;
+    }
+    let last = TRICKLE_AT.load(Ordering::Relaxed);
+    trickle_open(commit, trickle_floor(), reserve_mib() * MIB, now, last)
+        && TRICKLE_AT.compare_exchange(last, now, Ordering::Relaxed, Ordering::Relaxed).is_ok()
 }
 
 /// Whether the staging allocator may commit a brand-new OS upload buffer
@@ -187,7 +237,7 @@ pub(crate) fn prefetch_limit(bytes: u64, pressure: bool, critical: bool, limited
     let (mut critical_cap, pressure_cap) = prefetch_caps();
     if critical {
         if let Some(top) = adapt() {
-            critical_cap = adaptive_critical_cap(AVAILABLE_COMMIT.load(Ordering::Relaxed), critical_cap, top.max(critical_cap), critical_commit_floor());
+            critical_cap = adaptive_critical_cap_from(AVAILABLE_COMMIT.load(Ordering::Relaxed), critical_cap, top.max(critical_cap), critical_commit_floor(), reserve_mib() * MIB);
         }
     }
     prefetch_limit_with(bytes, pressure, critical, limited, staging, (critical_cap, pressure_cap))
@@ -215,21 +265,44 @@ fn adapt() -> Option<u64> {
 
 /// The ramp of [`adapt`]: `lo` at or under the upload reserve, `hi` at or over `floor`,
 /// a straight line between. Pure, for testing.
+#[cfg(test)]
 fn adaptive_critical_cap(headroom: u64, lo: u64, hi: u64, floor: u64) -> u64 {
-    const RESERVE: u64 = 512 * MIB;
-    if hi <= lo || floor <= RESERVE || headroom <= RESERVE {
+    adaptive_critical_cap_from(headroom, lo, hi, floor, 512 * MIB)
+}
+
+fn adaptive_critical_cap_from(headroom: u64, lo: u64, hi: u64, floor: u64, reserve: u64) -> u64 {
+    if hi <= lo || floor <= reserve || headroom <= reserve {
         return lo;
     }
     if headroom >= floor {
         return hi;
     }
-    lo + (hi - lo) * (headroom - RESERVE) / (floor - RESERVE)
+    lo + (hi - lo) * (headroom - reserve) / (floor - reserve)
 }
 
 /// How many idle staging blocks the pool keeps while the commit headroom is critical: 0 (as
 /// before: all returned), or with `VICTORY_COMMIT_ADAPT` one while 768 MiB or more is left.
 pub(crate) fn critical_staging_keep() -> usize {
     usize::from(adapt().is_some() && AVAILABLE_COMMIT.load(Ordering::Relaxed) >= 768 * MIB)
+}
+
+/// Loop 7c, `VICTORY_COMMIT_RELEASE=<ms>` (unset or `0`: off; `1`: 500 ms): while the commit
+/// headroom is critical ([`critical_commit`]) the staging buffers of textures no list used for
+/// that long are let go (at the least two seconds, as before, otherwise), before the upload
+/// caps bite: they are system memory the size of their texture, and an idle one costs a
+/// detiling and an upload only if its texture is sampled again. Returns the idle time to use.
+pub(crate) fn early_idle_ms() -> Option<u64> {
+    static MS: OnceLock<Option<u64>> = OnceLock::new();
+    let ms = (*MS.get_or_init(|| {
+        let ms = match std::env::var("VICTORY_COMMIT_RELEASE").ok().as_deref().map(str::trim) {
+            None | Some("") | Some("0") => return None,
+            Some("1") => 500,
+            Some(n) => n.parse::<u64>().ok()?,
+        };
+        tracing::info!(ms, "VICTORY_COMMIT_RELEASE: under critical commit idle texture staging is let go after this many ms");
+        Some(ms)
+    }))?;
+    critical_commit().then_some(ms)
 }
 
 fn prefetch_limit_with(bytes: u64, pressure: bool, critical: bool, limited: bool, staging: u64, caps: (u64, u64)) -> u64 {
@@ -259,6 +332,29 @@ mod tests {
             assert_eq!(has_upload_reserve(commit, false), lookahead);
             assert_eq!(has_growth_reserve(commit, false), growth);
         }
+    }
+
+    #[test]
+    fn the_reserve_scales_bakes_and_growth_and_defaults_to_the_old_numbers() {
+        assert!(!has_upload_reserve_at(511 * MIB, false, 512));
+        assert!(has_upload_reserve_at(512 * MIB, false, 512));
+        assert!(has_upload_reserve_at(256 * MIB, true, 512));
+        assert!(!has_upload_reserve_at(255 * MIB, true, 512));
+        assert!(has_upload_reserve_at(256 * MIB, false, 256));
+        assert!(has_upload_reserve_at(128 * MIB, true, 256));
+        assert_eq!(adaptive_critical_cap_from(768 * MIB, 16 * MIB, 64 * MIB, 1536 * MIB, 512 * MIB), adaptive_critical_cap(768 * MIB, 16 * MIB, 64 * MIB, 1536 * MIB));
+        assert_eq!(adaptive_critical_cap_from(256 * MIB, 16 * MIB, 64 * MIB, 1536 * MIB, 256 * MIB), 16 * MIB);
+    }
+
+    #[test]
+    fn the_trickle_opens_only_between_its_floor_and_the_reserve_once_in_a_while() {
+        let (floor, reserve) = (256 * MIB, 512 * MIB);
+        assert!(trickle_open(300 * MIB, floor, reserve, 1000, 0));
+        assert!(!trickle_open(300 * MIB, floor, reserve, 1050, 1000));
+        assert!(trickle_open(300 * MIB, floor, reserve, 1100, 1000));
+        assert!(!trickle_open(255 * MIB, floor, reserve, 5000, 0));
+        assert!(!trickle_open(512 * MIB, floor, reserve, 5000, 0));
+        assert!(!trickle_open(300 * MIB, 0, reserve, 5000, 0));
     }
 
     #[test]
