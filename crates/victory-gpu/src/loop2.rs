@@ -293,6 +293,7 @@ pub(crate) fn log(frames: f64, names: &[&str]) {
     crate::loop9d::log(frames);
     crate::loop9e::log(frames);
     crate::loop9f::log(frames);
+    crate::loop9j::log(frames);
     #[cfg(windows)]
     crate::loop9g::log(frames);
     if barrier_log() {
