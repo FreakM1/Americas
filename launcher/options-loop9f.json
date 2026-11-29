@@ -1,0 +1,70 @@
+{
+ "version": 1,
+ "note": "Options of loop 9f (docs/notes-loop9f.md): counters for sharing descriptor tables between lists. Same schema as options-loop6.json. Defaults off. The launcher must load this file. All need the rebuilt freak-play.exe (loop 9f code). None changes the shader cache.",
+ "options": [
+  {
+   "id": "table_split",
+   "tab": "performance",
+   "group": "cpu",
+   "suggested_group": "cpu",
+   "hardware": "any",
+   "label": "Log how many descriptor tables a frame makes and why they cannot be shared",
+   "help": "What it does: counters only, one line 'TABLE SHARE per frame' on target victory_gpu::loop2: tables asked for, repeats inside the list, made, refused, and the made ones that can never be shared between lists (a constant buffer entry, a UAV entry, entries picked by index) with their entry counts. Gain: none by itself; it tells how much of the 17-20k tables a frame a cross-list share could touch at all. Risk: none (a few atomic adds per table). Not measured.",
+   "kind": "toggle",
+   "name": "VICTORY_TABLE_SPLIT",
+   "default": "",
+   "values": [
+    {
+     "value": "",
+     "label": "Off (default)"
+    },
+    {
+     "value": "1",
+     "label": "On"
+    }
+   ],
+   "presets": {
+    "low": "",
+    "medium": "",
+    "high": ""
+   },
+   "effect": "fps",
+   "risk": "safe",
+   "level": "advanced",
+   "requires": "",
+   "shader_cache": false
+  },
+  {
+   "id": "table_probe",
+   "tab": "performance",
+   "group": "cpu",
+   "suggested_group": "cpu",
+   "hardware": "any",
+   "label": "Estimate how many tables other lists already made in the same frame",
+   "help": "What it does: counters only (includes the table split): for each table that is shareable by its plan, hashes what its entries hold (record words, entry count, heap; not the address) and tells how many were already made by another list in the same frame (the hit a cross-list share could get), by the same list, or only in an earlier frame. Gain: none; decides whether table sharing is worth building. The rate is an upper bound (the words do not show a host resource that was remade). Risk: low (a short hash over the entries and one sharded lock per shareable table; adds some CPU time itself). Not measured.",
+   "kind": "toggle",
+   "name": "VICTORY_TABLE_PROBE",
+   "default": "",
+   "values": [
+    {
+     "value": "",
+     "label": "Off (default)"
+    },
+    {
+     "value": "1",
+     "label": "On"
+    }
+   ],
+   "presets": {
+    "low": "",
+    "medium": "",
+    "high": ""
+   },
+   "effect": "fps",
+   "risk": "safe",
+   "level": "advanced",
+   "requires": "",
+   "shader_cache": false
+  }
+ ]
+}

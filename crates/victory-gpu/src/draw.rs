@@ -4635,6 +4635,7 @@ impl State {
             let reader = (std::ptr::from_ref(plan) as usize, plan.direct.len(), STORES.get(), TESTED_DEPTH.get().0);
             if let Some(known) = self.fresh_tables.get_mut(&key) {
                 stats[4] += 1;
+                crate::loop9f::repeat();
                 let repeat_at = crate::loop9b::start();
                 let first = known.first;
                 // This reader had it brought up to date, and nothing in the
@@ -4694,6 +4695,7 @@ impl State {
             let Some(first) = asked else {
                 // No room: the draw must not run with the title's own
                 // offsets (slots never made for it); `bind` drops it.
+                crate::loop9f::refused();
                 made.push((slot, u32::MAX));
                 continue;
             };
@@ -4717,6 +4719,21 @@ impl State {
                 self.recording = NEXT.fetch_add(1, Ordering::Relaxed);
             }
             let recording = self.recording;
+            if crate::loop9f::on() {
+                // (Loop 9f: counters, and a hash of what the entries hold, apart from the address.)
+                let why = crate::loop9f::classify(group.has_cbv, group.has_uav, !selected.is_empty() || !group.indexed.is_empty());
+                let content = (why.is_none() && crate::loop9f::probe_on()).then(|| {
+                    let mut h = RecordHash::default();
+                    h.add([n, 0, 0]);
+                    h.add([(heap_key >> 32) as u32, heap_key as u32, 0]);
+                    for k in 0..n {
+                        // SAFETY: a descriptor slot in title memory, as for `key`.
+                        h.add(unsafe { ((table + u64::from(k) * 32) as *const [u32; 3]).read_unaligned() });
+                    }
+                    h.0
+                });
+                crate::loop9f::made(n, why, content, recording);
+            }
             // The whole range: a shader may index past the entries its
             // used-resource list names (descriptor arrays).
             let entries_at = crate::loop9b::start();
