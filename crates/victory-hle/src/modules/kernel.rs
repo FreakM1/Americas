@@ -9,7 +9,7 @@
 
 use std::ffi::{CStr, c_char, c_void};
 
-use crate::{HleModule, HostPolicy, hle_export, registry, runtime};
+use crate::{HleModule, hle_export, registry, runtime};
 
 /// `GetModuleHandleW(NULL)` must return the title's image, not our exe;
 /// title images and our console modules are found by name.
@@ -158,6 +158,18 @@ pub extern "system" fn GetProcAddress(module: *mut c_void, name: *const u8) -> *
         module
     };
     let Some(m) = registry().iter().find(|m| handle(m) == module) else {
+        // Loop 8h (VICTORY_GETPROC_CACHE=1): the answer for a host module is remembered.
+        if crate::loop8h::getproc_cache() && !name.is_null() {
+            let key = crate::loop8h::name_bytes(name);
+            if let Some(address) = crate::loop8h::cached(module as usize, &key) {
+                return address as *mut c_void;
+            }
+            let found = host_override(module, name).unwrap_or_else(|| host::get_proc_address(module, name));
+            if runtime::image_path(module as usize).is_none() {
+                crate::loop8h::remember(module as usize, &key, found as usize);
+            }
+            return found;
+        }
         return host_override(module, name).unwrap_or_else(|| host::get_proc_address(module, name));
     };
     // Values below 0x10000 are ordinals; we export by name only.
@@ -206,6 +218,9 @@ pub extern "system" fn FreeLibrary(module: *mut c_void) -> i32 {
         || runtime::image_path(module as usize).is_some()
     {
         return 1;
+    }
+    if crate::loop8h::getproc_cache() {
+        crate::loop8h::forget_all();
     }
     host::free_library(module)
 }
@@ -325,7 +340,7 @@ fn find_module(path: &str, load: bool) -> Option<*mut c_void> {
         return Some(base as *mut c_void);
     }
     // DLLs the host has too are real host modules, whatever `--strict` says.
-    let host_dll = HostPolicy::default().allows(&file);
+    let host_dll = crate::loop8h::host_policy().allows(&file);
     if !host_dll && let Some(m) = registry().iter().find(|m| m.serves(&file)) {
         if load {
             tracing::info!(dll = file, "loaded as a pseudo module");

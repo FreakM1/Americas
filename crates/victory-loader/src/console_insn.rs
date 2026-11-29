@@ -352,6 +352,26 @@ unsafe fn patch_clzero(at: usize, code: &[u8]) -> bool {
     }
 }
 
+/// [`patch`] for 4 to 8 bytes.
+///
+/// # Safety
+/// As [`patch`].
+unsafe fn patch_long(at: usize, was: &[u8], new: &[u8]) -> bool {
+    macro_rules! n {
+        ($($n:literal)*) => {
+            match was.len() {
+                $($n => match (<[u8; $n]>::try_from(was), <[u8; $n]>::try_from(new)) {
+                    // SAFETY: from this function's own.
+                    (Ok(w), Ok(p)) => unsafe { patch(at, w, p) },
+                    _ => false,
+                },)*
+                _ => false,
+            }
+        };
+    }
+    n!(4 5 6 7 8)
+}
+
 /// The aligned 16 bytes `word` around address `at` with the bytes at `at` replaced; `None`
 /// where they do not all lie in those 16. (16 and not 8: the title's busiest one lies over the
 /// end of its 8 and took 28,000 exceptions a second, run cpu-6.)
@@ -730,14 +750,9 @@ unsafe fn emulate_one(ctx: &mut CONTEXT) -> i32 {
     // SAFETY: `n` bytes at `rip` are readable.
     let code = unsafe { std::slice::from_raw_parts(rip as *const u8, n) };
     let Some((what, len)) = decode::decode(code) else { return 0 };
-    static SEEN: std::sync::Mutex<Vec<std::mem::Discriminant<ConsoleOnly>>> = std::sync::Mutex::new(Vec::new());
-    if let Ok(mut seen) = SEEN.lock()
-        && !seen.contains(&std::mem::discriminant(&what))
-    {
-        seen.push(std::mem::discriminant(&what));
-        if what != ConsoleOnly::Ud2 {
-            tracing::warn!(instruction = ?what, at = format_args!("{rip:#x}"), "a console CPU instruction this CPU lacks: emulated (logged once)");
-        }
+    // Once for each kind (loop 8h: one atomic bit, no global lock on this path).
+    if what != ConsoleOnly::Ud2 && crate::loop8h::first_of_kind(stats::kind_of(what)) {
+        tracing::warn!(instruction = ?what, at = format_args!("{rip:#x}"), "a console CPU instruction this CPU lacks: emulated (logged once)");
     }
     stats::KIND.with(|k| k.set(stats::kind_of(what)));
     #[cfg(feature = "diagnostics")]
@@ -771,6 +786,19 @@ unsafe fn emulate_one(ctx: &mut CONTEXT) -> i32 {
                 stats::waits_patched();
                 #[cfg(feature = "diagnostics")]
                 sites::patched();
+            } else if len > 3
+                && crate::loop8h::long_waits()
+                && patches_waits()
+                && wait_patch(what).is_some()
+            {
+                // Prefixed forms (loop 8h, VICTORY_PATCH_WAITS_LONG=1).
+                let kind = if what == ConsoleOnly::Monitorx { crate::loop8h::Kind::Monitorx } else { crate::loop8h::Kind::Mwaitx };
+                // SAFETY: as the three-byte patch above: waits that wait for nothing.
+                let done = crate::loop8h::long_wait_patch(kind, len).is_some_and(|new| unsafe { patch_long(rip, &code[..len], &new) });
+                crate::loop8h::note_long(done);
+                if done {
+                    stats::waits_patched();
+                }
             }
             if what == ConsoleOnly::Monitorx {
                 if sleeps() {

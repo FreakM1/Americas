@@ -1,0 +1,70 @@
+{
+ "version": 1,
+ "note": "Options of loop 8h (docs/notes-loop8h.md): fault path of console-only CPU instructions and loader-facing kernel exports. Same schema as options-loop6.json. Defaults off. The launcher must load this file. All need the rebuilt freak-play.exe (loop 8h code).",
+ "options": [
+  {
+   "id": "patch_waits_long",
+   "tab": "performance",
+   "group": "cpu",
+   "suggested_group": "cpu",
+   "hardware": "any",
+   "label": "Replace prefixed monitorx/mwaitx in the title's code",
+   "help": "What it does: the title's wait instructions monitorx and mwaitx are replaced in place by a no-op or pause the first time they fault, so they never fault again, but only when they are exactly three bytes. A copy with a prefix (four bytes or more) faulted on every pass of its wait loop. 1 replaces those too, with the same no-op / pause padded to the same length (waits that wait for nothing, as the three-byte patch does). Gain: fewer exceptions (each costs microseconds) if the title has such sites; not known whether it has (the log line 'loop 8h: prefixed monitorx/mwaitx' shows replacements, and the 'console CPU instructions' lines show the rates). Risk: low (same semantics as the existing patch); has no effect with VICTORY_MWAITX_SLEEP or VICTORY_WAIT_BACKOFF, which need the faults. Needs the rebuilt freak-play.exe (loop 8h code).",
+   "kind": "toggle",
+   "name": "VICTORY_PATCH_WAITS_LONG",
+   "default": "",
+   "values": [
+    {
+     "value": "",
+     "label": "Off (default)"
+    },
+    {
+     "value": "1",
+     "label": "On"
+    }
+   ],
+   "presets": {
+    "low": "",
+    "medium": "",
+    "high": ""
+   },
+   "effect": "fps",
+   "risk": "experimental",
+   "level": "advanced",
+   "requires": "",
+   "shader_cache": false
+  },
+  {
+   "id": "getproc_cache",
+   "tab": "performance",
+   "group": "cpu",
+   "suggested_group": "cpu",
+   "hardware": "any",
+   "label": "Remember GetProcAddress answers for host modules",
+   "help": "What it does: each GetProcAddress of the title on a Windows module asked Windows for the module's file name, built strings and searched every export of ours. 1 remembers the answer per module and name (found names only; the title's own images are not cached; freeing a host module forgets all). Gain: less CPU in titles that look functions up while running; not measured, and the call rate is not known (the log line 'loop 8h: GetProcAddress answers remembered' shows hits). Risk: low. Needs the rebuilt freak-play.exe (loop 8h code).",
+   "kind": "toggle",
+   "name": "VICTORY_GETPROC_CACHE",
+   "default": "",
+   "values": [
+    {
+     "value": "",
+     "label": "Off (default)"
+    },
+    {
+     "value": "1",
+     "label": "On"
+    }
+   ],
+   "presets": {
+    "low": "",
+    "medium": "",
+    "high": ""
+   },
+   "effect": "fps",
+   "risk": "experimental",
+   "level": "advanced",
+   "requires": "",
+   "shader_cache": false
+  }
+ ]
+}

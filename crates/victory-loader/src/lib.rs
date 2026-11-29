@@ -23,6 +23,8 @@
 
 #[cfg(windows)]
 mod console_insn;
+#[cfg(windows)]
+mod loop8h;
 mod crash;
 #[cfg(windows)]
 mod hooks;
