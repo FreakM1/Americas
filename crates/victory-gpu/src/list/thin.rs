@@ -728,8 +728,15 @@ fn translate(list: This, stream: &[u64], uav: &AtomicBool, left: impl Fn() -> bo
         (0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64);
     let mut kinds = [0u32; crate::loop2::OPS];
     // The call being translated and when it began (`VICTORY_THIN_OPS`): each
-    // takes the time up to the next one's turn.
+    // takes the time up to the next one's turn. Counted here, added up when the stream ends.
     let mut began: Option<(u64, std::time::Instant)> = None;
+    let mut timed: Option<Box<[[u64; 2]; crate::loop2::OPS]>> = profile.then(|| Box::new([[0; 2]; crate::loop2::OPS]));
+    let mut time = |op: u64, ns: u64| {
+        if let Some(slot) = timed.as_mut().and_then(|t| t.get_mut(op as usize)) {
+            slot[0] += 1;
+            slot[1] += ns;
+        }
+    };
     while i < stream.len() {
         let (op, len) = (stream[i] & 0xffff, (stream[i] >> 16) as usize);
         let w = &stream[i + 1..i + 1 + len];
@@ -741,7 +748,7 @@ fn translate(list: This, stream: &[u64], uav: &AtomicBool, left: impl Fn() -> bo
         if profile {
             let now = std::time::Instant::now();
             if let Some((was, at)) = began.replace((op, now)) {
-                crate::loop2::op_done(was, (now - at).as_nanos() as u64);
+                time(was, (now - at).as_nanos() as u64);
             }
         }
         if calls % 64 == 0 {
@@ -881,7 +888,10 @@ fn translate(list: This, stream: &[u64], uav: &AtomicBool, left: impl Fn() -> bo
         }
     }
     if let Some((was, at)) = began {
-        crate::loop2::op_done(was, at.elapsed().as_nanos() as u64);
+        time(was, at.elapsed().as_nanos() as u64);
+    }
+    if let Some(timed) = &timed {
+        crate::loop2::ops_done(timed);
     }
     for (total, n) in [
         (&crate::loop2::UAV[0], uav_asked),
@@ -897,6 +907,8 @@ fn translate(list: This, stream: &[u64], uav: &AtomicBool, left: impl Fn() -> bo
         }
     }
     crate::loop6::add_calls(&kinds);
+    crate::loop6::flush_local();
+    crate::draw::flush_tally();
     if root_count {
         ROOTS.set(roots);
     }

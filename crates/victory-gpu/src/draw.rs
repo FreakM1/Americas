@@ -113,7 +113,7 @@ impl TableGroup {
 }
 
 /// A root argument as the title set it.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, PartialEq)]
 enum Root {
     #[default]
     None,
@@ -125,7 +125,7 @@ enum Root {
 }
 
 #[repr(C)]
-#[derive(Debug, Clone, Copy, Default)]
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub(crate) struct VertexView {
     address: u64,
     size: u32,
@@ -133,7 +133,7 @@ pub(crate) struct VertexView {
 }
 
 #[repr(C)]
-#[derive(Debug, Clone, Copy, Default)]
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub(crate) struct IndexView {
     address: u64,
     size: u32,
@@ -428,6 +428,10 @@ pub(crate) struct State {
     depth_state: u32,
     /// The title's primitive topology (the host's may differ).
     topology: u32,
+    /// `VICTORY_THIN_PROFILE` only (loop 7b): nothing the bind goes by was set since the last
+    /// draw or dispatch was bound, and what the list's epoch was after that bind.
+    stable: bool,
+    bound_epoch: u64,
     /// What the title set that goes straight onto the host list, kept for
     /// the host list that continues this one after a cut ([`State::replay`]):
     /// whether a topology was set, the render target and depth handles, the
@@ -979,7 +983,7 @@ fn count_drop(pipeline: usize, kind: Option<usize>) {
         return;
     }
     let kind = kind.unwrap_or_else(|| crate::pipeline::drop_kind(pipeline as This));
-    DROP_WHY[kind.min(4)].fetch_add(1, Ordering::Relaxed);
+    tally(T_WHY + kind.min(4));
 }
 
 /// Loop 5, `VICTORY_WATCH_SHADERS=1` (the four FSR 4 passes of the title) or `=<hash>,<hash>..`
@@ -1033,6 +1037,82 @@ fn dropped(pipeline: usize) {
 /// Dispatches run on the host so far.
 static DISPATCHED: AtomicU64 = AtomicU64::new(0);
 
+/// The counters of draws, dispatches and drops ([`DRAWN`], [`DISPATCHED`], [`DROPPED`],
+/// [`DROP_WHY`]) by number.
+const TALLIES: usize = 8;
+const T_DRAWN: usize = 0;
+const T_DISPATCHED: usize = 1;
+const T_DROPPED: usize = 2;
+/// `T_WHY + k` is `DROP_WHY[k]`.
+const T_WHY: usize = 3;
+
+/// A thread's own counts of [`TALLIES`] (`VICTORY_LEAN_DRAW=1`), added to the shared ones every
+/// [`TALLY_EVERY`] counts and when a stream ends ([`flush_tally`]): four translating threads
+/// adding to the same atomic at every draw is a cache line they fight for. The counters are
+/// only read for the frame-rate line, which then sees what a thread has not added yet a
+/// moment later.
+#[derive(Default)]
+struct Tally {
+    counts: [std::cell::Cell<u32>; TALLIES],
+    pending: std::cell::Cell<u32>,
+}
+
+const TALLY_EVERY: u32 = 64;
+
+impl Tally {
+    /// Counts one of `kind`; true when it is time to add the counts up.
+    fn add(&self, kind: usize) -> bool {
+        let c = &self.counts[kind];
+        c.set(c.get() + 1);
+        self.pending.set(self.pending.get() + 1);
+        self.pending.get() >= TALLY_EVERY
+    }
+
+    /// Hands the counts to `to` and starts again.
+    fn drain(&self, mut to: impl FnMut(usize, u64)) {
+        for (kind, c) in self.counts.iter().enumerate() {
+            let n = c.replace(0);
+            if n != 0 {
+                to(kind, u64::from(n));
+            }
+        }
+        self.pending.set(0);
+    }
+}
+
+thread_local! {
+    static TALLY: Tally = const {
+        Tally { counts: [const { std::cell::Cell::new(0) }; TALLIES], pending: std::cell::Cell::new(0) }
+    };
+}
+
+fn tally_add(kind: usize, n: u64) {
+    match kind {
+        T_DRAWN => DRAWN.fetch_add(n, Ordering::Relaxed),
+        T_DISPATCHED => DISPATCHED.fetch_add(n, Ordering::Relaxed),
+        T_DROPPED => DROPPED.fetch_add(n, Ordering::Relaxed),
+        k => DROP_WHY[(k - T_WHY).min(4)].fetch_add(n, Ordering::Relaxed),
+    };
+}
+
+/// Counts a draw, a dispatch or a drop (`kind` one of the `T_` numbers).
+fn tally(kind: usize) {
+    if !crate::loop6::lean() {
+        tally_add(kind, 1);
+        return;
+    }
+    if TALLY.try_with(|t| t.add(kind)).unwrap_or(true) {
+        flush_tally();
+    }
+}
+
+/// Adds this thread's counts of draws, dispatches and drops to the shared ones (a stream ended).
+pub(crate) fn flush_tally() {
+    if crate::loop6::lean() {
+        let _ = TALLY.try_with(|t| t.drain(tally_add));
+    }
+}
+
 pub(crate) fn dispatched() -> u64 {
     DISPATCHED.load(Ordering::Relaxed)
 }
@@ -1085,6 +1165,13 @@ fn set(roots: &mut Vec<Root>, slot: u32, root: Root) {
         roots.resize(slot + 1, Root::None);
     }
     roots[slot] = root;
+}
+
+/// [`set`], and whether it changed what the slot held.
+fn set_changed(roots: &mut Vec<Root>, slot: u32, root: Root) -> bool {
+    let changed = roots.get(slot as usize) != Some(&root);
+    set(roots, slot, root);
+    changed
 }
 
 /// The pass over the buffer views of `heap` that shaders pick by index
@@ -1261,9 +1348,34 @@ impl State {
         self.pipeline = pipeline as usize;
     }
 
+    /// A draw or dispatch is about to be bound: counted (with the profile on) whether it comes
+    /// with nothing set since the last one that was bound.
+    fn note_draw(&mut self, list: &HostList) {
+        if crate::loop6::profile() {
+            crate::loop6::draw_seen(self.stable && self.bound_epoch == list.epoch());
+            self.stable = false;
+        }
+    }
+
+    /// The draw or dispatch was bound.
+    fn note_bound(&mut self, list: &HostList) {
+        if crate::loop6::profile() {
+            self.stable = true;
+            self.bound_epoch = list.epoch();
+        }
+    }
+
+    /// Something the bind goes by changed (with the profile on, when `changed`).
+    fn moved(&mut self, changed: bool) {
+        if changed {
+            self.stable = false;
+        }
+    }
+
     /// The title's topology; console-only ones become host lists (see
     /// [`crate::primitive`]).
     pub(crate) fn set_topology(&mut self, list: &HostList, topology: u32) {
+        self.moved(self.topology != topology || !self.topology_set);
         self.topology = topology;
         self.topology_set = true;
         let host = match topology {
@@ -1282,10 +1394,12 @@ impl State {
     }
 
     pub(crate) fn set_pipeline(&mut self, pipeline: This) {
+        self.moved(self.pipeline != pipeline as usize);
         self.pipeline = pipeline as usize;
     }
 
     pub(crate) fn set_heaps(&mut self, heaps: &[This]) {
+        self.stable = false;
         self.heaps = [0; 2];
         for &h in heaps {
             if !h.is_null() {
@@ -1304,14 +1418,19 @@ impl State {
     }
 
     pub(crate) fn set_table(&mut self, compute: bool, slot: u32, handle: u64) {
-        set(self.roots(compute), slot, Root::Table(handle));
+        let changed = set_changed(self.roots(compute), slot, Root::Table(handle));
+        self.moved(changed);
     }
 
     pub(crate) fn set_view(&mut self, compute: bool, slot: u32, address: u64) {
-        set(self.roots(compute), slot, Root::View(address));
+        let changed = set_changed(self.roots(compute), slot, Root::View(address));
+        self.moved(changed);
     }
 
     pub(crate) fn set_constants(&mut self, compute: bool, slot: u32, values: &[u32], offset: u32) {
+        let end = offset as usize + values.len();
+        let same = matches!(self.roots_ref(compute).get(slot as usize), Some(Root::Constants(c)) if c.get(offset as usize..end) == Some(values));
+        self.moved(!same);
         let roots = self.roots(compute);
         let s = slot as usize;
         if !matches!(roots.get(s), Some(Root::Constants(_))) {
@@ -1327,21 +1446,29 @@ impl State {
     }
 
     pub(crate) fn set_vertex_buffers(&mut self, start: u32, views: &[VertexView]) {
+        let mut changed = false;
         for (i, v) in views.iter().enumerate() {
             if let Some(slot) = self.vertex.get_mut(start as usize + i) {
+                changed |= *slot != *v;
                 *slot = *v;
             }
         }
+        self.moved(changed);
     }
 
     pub(crate) fn clear_vertex_buffers(&mut self, start: u32, count: u32) {
+        let mut changed = false;
         for slot in self.vertex.iter_mut().skip(start as usize).take(count as usize) {
+            changed |= *slot != VertexView::default();
             *slot = VertexView::default();
         }
+        self.moved(changed);
     }
 
     pub(crate) fn set_index_buffer(&mut self, view: Option<&IndexView>) {
-        self.index = view.copied().unwrap_or_default();
+        let index = view.copied().unwrap_or_default();
+        self.moved(self.index != index);
+        self.index = index;
     }
 
     /// Render targets and depth, set on the host list at once, unless it has
@@ -1353,6 +1480,7 @@ impl State {
         let Some(host) = crate::host::host() else {
             return;
         };
+        self.stable = false;
         self.target_handles.clear();
         self.target_handles.extend_from_slice(handles);
         self.depth_handle = depth;
@@ -1483,6 +1611,7 @@ impl State {
     /// descriptors as they are now, not as they were when the title set
     /// the targets (a descriptor rewritten in between names another view).
     pub(crate) fn replay(&mut self, list: &HostList) {
+        self.stable = false;
         self.host_pipeline = 0;
         self.host_roots = [0; 2];
         self.root_args = Default::default();
@@ -1813,6 +1942,7 @@ impl State {
                 }
             }
         }
+        self.note_bound(list);
         true
     }
 
@@ -2215,6 +2345,30 @@ impl State {
             return false;
         };
         let key = (std::ptr::from_ref(heap) as usize, address.unwrap_or(0));
+        if crate::loop6::lean() {
+            // (`VICTORY_LEAN_DRAW=1`) A slot this list made already: its copy is brought up to
+            // date through the reference the slot holds, no other is taken and given back.
+            let known = self.root_uav_slots.get(&key).map(|(index, shadow)| {
+                if let (Some(a), Some(s)) = (address, shadow) {
+                    ready(a, s);
+                }
+                *index
+            });
+            if let Some(index) = known {
+                let handle = host.gpu_handle(index);
+                // SAFETY: an open list; the slot is in the bound view heap.
+                if !self.arg_same(compute, param, ARG_TABLE, handle.ptr) {
+                    unsafe {
+                        if compute {
+                            list.list.SetComputeRootDescriptorTable(param, handle);
+                        } else {
+                            list.list.SetGraphicsRootDescriptorTable(param, handle);
+                        }
+                    }
+                }
+                return true;
+            }
+        }
         let (index, shadow) = match self.root_uav_slots.get(&key) {
             Some((index, shadow)) => (*index, address.zip(shadow.clone())),
             None => {
@@ -2291,6 +2445,30 @@ impl State {
             std::ptr::from_ref(heap) as usize,
             address.unwrap_or(0) | u64::from(biased) << 63,
         );
+        if crate::loop6::lean() {
+            // (`VICTORY_LEAN_DRAW=1`) A slot this list made already: its copy is brought up to
+            // date through the reference the slot holds, no other is taken and given back.
+            let known = self.root_srv_slots.get(&key).map(|(index, shadow)| {
+                if let (Some(a), Some(s)) = (address, shadow) {
+                    s.refresh(list, a, s.left(a));
+                }
+                *index
+            });
+            if let Some(index) = known {
+                let handle = host.gpu_handle(index);
+                // SAFETY: an open list; the slot is in the bound view heap.
+                if !self.arg_same(compute, param, ARG_TABLE, handle.ptr) {
+                    unsafe {
+                        if compute {
+                            list.list.SetComputeRootDescriptorTable(param, handle);
+                        } else {
+                            list.list.SetGraphicsRootDescriptorTable(param, handle);
+                        }
+                    }
+                }
+                return true;
+            }
+        }
         let (index, shadow) = match self.root_srv_slots.get(&key) {
             Some((index, shadow)) => (*index, address.zip(shadow.clone())),
             None => {
@@ -3456,15 +3634,16 @@ impl State {
     pub(crate) fn dispatch(&mut self, list: &HostList, x: u32, y: u32, z: u32, flags: u32) {
         // It may write the arguments a window holds clamped.
         self.window = None;
+        self.note_draw(list);
         #[cfg(feature = "diagnostics")]
         if crate::pipeline::is_skipped(self.pipeline as This) {
-            DROPPED.fetch_add(1, Ordering::Relaxed);
+            tally(T_DROPPED);
             crate::pipeline::note_drop(self.pipeline as This);
             return;
         }
         // The ray-tracing structure builder's stages run all or none.
         if crate::pipeline::is_builder(self.pipeline as This) && !crate::pipeline::builder_runs() {
-            DROPPED.fetch_add(1, Ordering::Relaxed);
+            tally(T_DROPPED);
             count_drop(self.pipeline, Some(0));
             crate::pipeline::sun_note(self.pipeline as This, "dropped: builder off");
             #[cfg(feature = "diagnostics")]
@@ -3479,7 +3658,7 @@ impl State {
                 pipeline = format_args!("{:#x}", self.pipeline),
                 "a dispatch without a host pipeline dropped"
             );
-            DROPPED.fetch_add(1, Ordering::Relaxed);
+            tally(T_DROPPED);
             count_drop(self.pipeline, None);
             crate::pipeline::sun_note(self.pipeline as This, "dropped: no host pipeline");
             #[cfg(feature = "diagnostics")]
@@ -3494,7 +3673,7 @@ impl State {
             return;
         }
         if !self.bind(list, p, true) {
-            DROPPED.fetch_add(1, Ordering::Relaxed);
+            tally(T_DROPPED);
             count_drop(self.pipeline, Some(4));
             crate::pipeline::sun_note(self.pipeline as This, "dropped: could not bind");
             // A stage of the structure builder that cannot be bound is a
@@ -3504,6 +3683,7 @@ impl State {
             }
             return;
         }
+        self.note_bound(list);
         count_watched(p);
         #[cfg(feature = "diagnostics")]
         list.note_op(|| self.op_text(format!("dispatch {x}x{y}x{z}"), true));
@@ -3532,7 +3712,7 @@ impl State {
         // SAFETY: an open list with everything set.
         unsafe { list.list.Dispatch(x, y, z) };
         self.buffers_written();
-        DISPATCHED.fetch_add(1, Ordering::Relaxed);
+        tally(T_DISPATCHED);
         crate::pipeline::sun_note(self.pipeline as This, "ran");
         if let Some(role) = p.stages.first().and_then(|s| s.shader.ambient)
             && crate::ambient::on()
@@ -3911,13 +4091,14 @@ impl State {
     /// programs are one-dimensional).
     pub(crate) fn dispatch_mesh(&mut self, list: &HostList, x: u32) {
         self.window = None;
+        self.note_draw(list);
         #[cfg(feature = "diagnostics")]
         self.trace("mesh", x, 0);
         let ran = mesh_test() != 1
             && mesh_kept(self.pipeline)
             && self.prepare_for(list, false, true)
-            && match list.list.cast::<ID3D12GraphicsCommandList6>() {
-                Ok(l6) => {
+            && match as_interface(&LIST6, list, |l6: &ID3D12GraphicsCommandList6| {
+                {
                     #[cfg(feature = "diagnostics")]
                     list.note_op(|| self.op_text(format!("mesh {x}"), false));
                     self.mesh_scissor(list, true);
@@ -3934,13 +4115,15 @@ impl State {
                     unsafe { l6.DispatchMesh(x.min(65_535), 1, 1) };
                     self.drew(crate::pipeline::host_pipeline(self.pipeline as This));
                     self.mesh_scissor(list, false);
-                    DRAWN.fetch_add(1, Ordering::Relaxed);
+                    tally(T_DRAWN);
                     true
                 }
-                Err(_) => false,
+            }) {
+                Some(ran) => ran,
+                None => false,
             };
         if !ran {
-            DROPPED.fetch_add(1, Ordering::Relaxed);
+            tally(T_DROPPED);
             count_drop(self.pipeline, None);
             #[cfg(feature = "diagnostics")]
             dropped(self.pipeline);
@@ -4219,6 +4402,8 @@ impl State {
         compute: bool,
     ) -> Few<(u8, u32), 16> {
         let mut fresh = [0u64; 4];
+        // (`VICTORY_THIN_PROFILE`, loop 7b: what the tables made, see `loop6::TABLE_COUNTS`.)
+        let mut stats = [0u32; crate::loop6::TABLE_COUNTS];
         let selected_slot = |mask: &[u64; 4], slot: u8| mask[usize::from(slot / 64)] & (1u64 << (slot % 64)) != 0;
         for group in &plan.groups {
             let slot = group.slot;
@@ -4296,6 +4481,7 @@ impl State {
             // Who reads of it, and as what, as far as [`readable`] goes by it.
             let reader = (std::ptr::from_ref(plan) as usize, plan.direct.len(), STORES.get(), TESTED_DEPTH.get().0);
             if let Some(known) = self.fresh_tables.get_mut(&key) {
+                stats[4] += 1;
                 let first = known.first;
                 // This reader had it brought up to date, and nothing in the
                 // list changed since: nothing to do again.
@@ -4307,6 +4493,7 @@ impl State {
                     if *depth {
                         TESTED_DEPTH.set((reader.3, true));
                     }
+                    stats[6] += 1;
                     made.push((slot, first * 32));
                     continue;
                 }
@@ -4353,6 +4540,8 @@ impl State {
                 made.push((slot, u32::MAX));
                 continue;
             };
+            stats[0] += 1;
+            stats[1] += n;
             self.fresh_tables.insert(key, FreshTable { first, epoch: 0, ready: Vec::new() });
             self.dynamic
                 .push((std::ptr::from_ref(heap) as usize, first, n));
@@ -4388,6 +4577,8 @@ impl State {
                         .map(|u| u.kind)
                         .or_else(|| selected.binary_search(&k).ok().and(listed.kind));
                     let was = (listed.ready, listed.tabled);
+                    stats[3] += 1;
+                    stats[2] += u32::from(kind.is_some());
                     if let Some(kind) = kind {
                         let tested = TESTED_DEPTH.get();
                         if kind == ResourceType::Srv && listed.ready.0 == list.epoch() && listed.ready.1 == tested.0 {
@@ -4423,6 +4614,8 @@ impl State {
                 let used = group.entry(k);
                 match crate::descriptor::view(table + u64::from(k) * 32) {
                     Some(View::Constant(address, size)) => {
+                        stats[5] += 1;
+                        stats[2] += u32::from(used.is_some());
                         let _cbv = crate::loop6::span(crate::loop6::Phase::CbvCopies);
                         // Renderer port 5: title memory in place is the
                         // card's to read where it is; nothing is copied.
@@ -4452,6 +4645,7 @@ impl State {
                         let kind = used.map(|u| u.kind).or_else(|| {
                             selected.binary_search(&k).ok().and_then(|_| view_kind(&view))
                         });
+                        stats[2] += u32::from(kind.is_some());
                         if let Some(kind) = kind {
                             readable(list, kind, &view);
                         }
@@ -4478,6 +4672,9 @@ impl State {
                 }
             }
             made.push((slot, first * 32));
+        }
+        if stats != [0; crate::loop6::TABLE_COUNTS] && crate::loop6::profile() {
+            crate::loop6::tables_seen(&stats);
         }
         made
     }
@@ -4557,6 +4754,7 @@ impl State {
         first_instance: u32,
     ) {
         self.window = None;
+        self.note_draw(list);
         #[cfg(feature = "diagnostics")]
         self.trace("draw", vertices, first);
         let ready = self.prepare(list, false);
@@ -4581,10 +4779,10 @@ impl State {
                     .DrawInstanced(count, instances, from, first_instance)
             };
             self.drew(crate::pipeline::host_pipeline(self.pipeline as This));
-            DRAWN.fetch_add(1, Ordering::Relaxed);
+            tally(T_DRAWN);
         }
         if !ran {
-            DROPPED.fetch_add(1, Ordering::Relaxed);
+            tally(T_DROPPED);
             count_drop(self.pipeline, None);
             #[cfg(feature = "diagnostics")]
             dropped(self.pipeline);
@@ -4671,6 +4869,7 @@ impl State {
         first_instance: u32,
     ) {
         self.window = None;
+        self.note_draw(list);
         #[cfg(feature = "diagnostics")]
         self.trace("indexed", indices, first);
         // Indexed rectangles are drawn by the rectangle geometry stage
@@ -4690,10 +4889,10 @@ impl State {
                     .DrawIndexedInstanced(indices, instances, first, base, first_instance)
             };
             self.drew(crate::pipeline::host_pipeline(self.pipeline as This));
-            DRAWN.fetch_add(1, Ordering::Relaxed);
+            tally(T_DRAWN);
         }
         if !ran {
-            DROPPED.fetch_add(1, Ordering::Relaxed);
+            tally(T_DROPPED);
             count_drop(self.pipeline, None);
             #[cfg(feature = "diagnostics")]
             dropped(self.pipeline);
@@ -5006,9 +5205,9 @@ impl State {
         // the window reads it with no barrier, and the next clamp moves it
         // back (`crate::indirect`).
         if kind == DISPATCH {
-            DISPATCHED.fetch_add(1, Ordering::Relaxed);
+            tally(T_DISPATCHED);
         } else {
-            DRAWN.fetch_add(1, Ordering::Relaxed);
+            tally(T_DRAWN);
         }
         true
     }
@@ -5480,16 +5679,41 @@ pub(crate) fn stencil_ref(list: &HostList, reference: u32) {
     unsafe { list.list.OMSetStencilRef(reference) };
 }
 
+/// Runs `f` with `list` as the interface `T` (`VICTORY_LEAN_DRAW=1`: the one this thread asked
+/// for last is kept, as long as it is for the same list; the kept interface holds the list, so its
+/// address names no other list meanwhile). Without it every call is a `QueryInterface`. `None`
+/// if the list is not a `T`.
+fn as_interface<T: Interface + Clone, R>(
+    key: &'static std::thread::LocalKey<std::cell::RefCell<(usize, Option<T>)>>,
+    list: &HostList,
+    f: impl FnOnce(&T) -> R,
+) -> Option<R> {
+    if !crate::loop6::lean() {
+        return list.list.cast::<T>().ok().map(|t| f(&t));
+    }
+    let raw = list.list.as_raw() as usize;
+    key.with(|kept| {
+        let mut kept = kept.borrow_mut();
+        if kept.0 != raw {
+            *kept = (raw, list.list.cast::<T>().ok());
+        }
+        kept.1.as_ref().map(f)
+    })
+}
+
+thread_local! {
+    static LIST1: std::cell::RefCell<(usize, Option<ID3D12GraphicsCommandList1>)> = const { std::cell::RefCell::new((0, None)) };
+    static LIST6: std::cell::RefCell<(usize, Option<ID3D12GraphicsCommandList6>)> = const { std::cell::RefCell::new((0, None)) };
+}
+
 pub(crate) fn depth_bounds(list: &HostList, min: f32, max: f32) {
     #[cfg(feature = "diagnostics")]
     crate::capture::op(std::ptr::from_ref(list) as usize, || {
         format!("DEPTH BOUNDS {min}..{max}")
     });
-    if crate::host::host().is_some_and(|h| h.depth_bounds())
-        && let Ok(l1) = list.list.cast::<ID3D12GraphicsCommandList1>()
-    {
+    if crate::host::host().is_some_and(|h| h.depth_bounds()) {
         // SAFETY: an open list on a device that supports depth bounds.
-        unsafe { l1.OMSetDepthBounds(min, max) };
+        as_interface(&LIST1, list, |l1: &ID3D12GraphicsCommandList1| unsafe { l1.OMSetDepthBounds(min, max) });
     }
 }
 
@@ -5707,5 +5931,116 @@ mod record_hash_tests {
         // (One record of zeros is among the above.)
         let zeros: Vec<u64> = (2..100).map(|n| of(&vec![[0; 3]; n])).collect();
         assert!(zeros.iter().all(|h| seen.insert(*h)));
+    }
+}
+
+/// Loop 7b: the profile's notion of "nothing set since the last bind", and the thread's own counts.
+#[cfg(test)]
+mod loop7b_tests {
+    use super::*;
+
+    /// What a bind goes by that the set calls write (a copy of the fields).
+    fn seen(s: &State) -> (usize, Vec<Root>, Vec<Root>, [VertexView; 32], IndexView) {
+        (s.pipeline, s.graphics.clone(), s.compute.clone(), s.vertex, s.index)
+    }
+
+    /// A plain generator, the same for every run.
+    struct Rng(u64);
+    impl Rng {
+        fn next(&mut self, n: u64) -> u64 {
+            self.0 ^= self.0 << 13;
+            self.0 ^= self.0 >> 7;
+            self.0 ^= self.0 << 17;
+            self.0 % n
+        }
+    }
+
+    /// 400 random streams of set calls: whenever the state says nothing was set since the last
+    /// bind, what a bind goes by is what it was then; and the repeats of calls (few values, so
+    /// there are many) do leave it stable.
+    #[test]
+    fn nothing_set_means_what_the_bind_goes_by_is_what_it_was() {
+        let mut rng = Rng(0x9E37_79B9_7F4A_7C15);
+        let (mut stable_after_calls, mut calls_that_repeated) = (0u32, 0u32);
+        for _ in 0..400 {
+            let mut state = State::default();
+            let mut at_bind = seen(&state);
+            state.stable = true;
+            for _ in 0..300 {
+                match rng.next(9) {
+                    0 => state.set_pipeline(rng.next(3) as usize as This),
+                    1 => state.set_table(rng.next(2) == 0, rng.next(4) as u32, rng.next(3) * 32),
+                    2 => state.set_view(rng.next(2) == 0, rng.next(4) as u32, rng.next(3) * 256),
+                    3 => {
+                        let values: Vec<u32> = (0..rng.next(3) + 1).map(|_| rng.next(2) as u32).collect();
+                        state.set_constants(rng.next(2) == 0, rng.next(4) as u32, &values, rng.next(3) as u32);
+                    }
+                    4 => {
+                        let views: Vec<VertexView> = (0..rng.next(3) + 1)
+                            .map(|_| VertexView { address: rng.next(2) * 64, size: 16, stride: 16 })
+                            .collect();
+                        state.set_vertex_buffers(rng.next(4) as u32, &views);
+                    }
+                    5 => state.clear_vertex_buffers(rng.next(4) as u32, rng.next(3) as u32),
+                    6 => {
+                        let view = IndexView { address: rng.next(2) * 64, size: 8, format: 57 };
+                        state.set_index_buffer((rng.next(3) != 0).then_some(&view));
+                    }
+                    // A bind: what it goes by is taken as it is.
+                    _ => {
+                        at_bind = seen(&state);
+                        state.stable = true;
+                    }
+                }
+                if state.stable {
+                    assert!(seen(&state) == at_bind, "stable, but a bind would see something else");
+                    stable_after_calls += 1;
+                } else if seen(&state) == at_bind {
+                    calls_that_repeated += 1;
+                }
+            }
+        }
+        // (The generator's few values make repeats common: the check above was made often, and
+        // the state that came back to what it was is not called stable only for being a repeat.)
+        assert!(stable_after_calls > 10_000, "{stable_after_calls}");
+        assert!(calls_that_repeated > 100, "{calls_that_repeated}");
+    }
+
+    #[test]
+    fn a_threads_tally_is_handed_over_whole() {
+        let tally = Tally::default();
+        let mut flushes = 0;
+        for k in 0..200usize {
+            if tally.add(k % TALLIES) {
+                tally.drain(|_, _| {});
+                flushes += 1;
+            }
+        }
+        // 200 counts: three runs of 64, 8 pending.
+        assert_eq!(flushes, 3);
+        let mut left = [0u64; TALLIES];
+        tally.drain(|kind, n| left[kind] += n);
+        assert_eq!(left.iter().sum::<u64>(), 8);
+        tally.drain(|_, _| panic!("drained twice"));
+    }
+
+    #[test]
+    fn every_tally_kind_reaches_a_counter() {
+        let before = [
+            DRAWN.load(Ordering::Relaxed),
+            DISPATCHED.load(Ordering::Relaxed),
+            DROPPED.load(Ordering::Relaxed),
+        ];
+        let why: Vec<u64> = DROP_WHY.iter().map(|c| c.load(Ordering::Relaxed)).collect();
+        for kind in 0..TALLIES {
+            tally_add(kind, 3);
+        }
+        assert_eq!(DRAWN.load(Ordering::Relaxed) - before[0], 3);
+        assert_eq!(DISPATCHED.load(Ordering::Relaxed) - before[1], 3);
+        assert_eq!(DROPPED.load(Ordering::Relaxed) - before[2], 3);
+        // Kinds 3..8 are the five reasons.
+        for (k, c) in DROP_WHY.iter().enumerate() {
+            assert_eq!(c.load(Ordering::Relaxed) - why[k], 3, "reason {k}");
+        }
     }
 }
