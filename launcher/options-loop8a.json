@@ -1,0 +1,114 @@
+{
+ "version": 1,
+ "note": "Options of loop 8a (docs/notes-loop8a.md): less CPU in the descriptor heap sync and in constant buffer view writes. Same schema as options-loop6.json. Defaults off. The launcher must load this file. All need the rebuilt freak-play.exe (loop 8a code). None changes the shader cache.",
+ "options": [
+  {
+   "id": "sync_inline",
+   "tab": "performance",
+   "group": "cpu",
+   "suggested_group": "cpu",
+   "hardware": "any",
+   "label": "Heap sync: small steps on the calling thread",
+   "help": "What it does: the descriptor heap sync hands each of its steps (reading changed pages, making descriptors) to a pool of 6 threads even when the step is a few pages or slots; the wake-up, the lock and the wait for the slowest thread can cost more CPU than the work. With a number n, a step with n items (pages or slots) or fewer runs on the thread that asked, in order; bigger steps go to the pool as before. The result is the same descriptors. Gain: less CPU in the 'HEAP SYNC' line when rounds are small; the log line 'heap sync steps per frame' shows how many steps stayed and how many went to the pool. Not measured. Risk: low (same work, other thread; a big n makes the asking thread slower). When to use: try 64, then 256, and compare HEAP SYNC ms. Needs the rebuilt freak-play.exe (loop 8a code).",
+   "kind": "choice",
+   "name": "VICTORY_SYNC_INLINE",
+   "default": "",
+   "values": [
+    {
+     "value": "",
+     "label": "Off (default)"
+    },
+    {
+     "value": "32",
+     "label": "32 items or fewer"
+    },
+    {
+     "value": "64",
+     "label": "64 items or fewer"
+    },
+    {
+     "value": "256",
+     "label": "256 items or fewer"
+    }
+   ],
+   "presets": {
+    "low": "",
+    "medium": "",
+    "high": ""
+   },
+   "effect": "cpu",
+   "risk": "safe",
+   "level": "advanced",
+   "requires": "",
+   "shader_cache": false
+  },
+  {
+   "id": "sync_early_backoff",
+   "tab": "performance",
+   "group": "cpu",
+   "suggested_group": "cpu",
+   "hardware": "any",
+   "label": "Heap sync: wait longer after empty early rounds",
+   "help": "What it does: the heap sync thread makes a round of its own every 4 ms while no submission asks, to find what the title wrote early. When rounds find nothing it keeps waking up for nothing. With 1 each empty round doubles the wait (up to 32 ms); a round that finds something, or a submission's round, goes back to 4 ms. Gain: fewer wake-ups and page-watch queries in quiet stretches (loading, menus); little in busy frames. The log line 'early heap sync rounds per frame' shows how many were empty. Not measured. Risk: low (a submission's own round still finds everything, it may find more at once). Needs the rebuilt freak-play.exe (loop 8a code).",
+   "kind": "toggle",
+   "name": "VICTORY_SYNC_EARLY_BACKOFF",
+   "default": "",
+   "values": [
+    {
+     "value": "",
+     "label": "Off (default)"
+    },
+    {
+     "value": "1",
+     "label": "On"
+    }
+   ],
+   "presets": {
+    "low": "",
+    "medium": "",
+    "high": ""
+   },
+   "effect": "cpu",
+   "risk": "safe",
+   "level": "advanced",
+   "requires": "",
+   "shader_cache": false
+  },
+  {
+   "id": "cbv_memo",
+   "tab": "performance",
+   "group": "cpu",
+   "suggested_group": "cpu",
+   "hardware": "any",
+   "label": "Constant buffer views: do not make the same one again",
+   "help": "What it does: for the title's constant buffers read in place (renderer port 5), each draw's table makes a constant buffer view and a raw view in a dynamic slot. If the slot was made from the same buffer, address and size and nothing wrote it since, 1 leaves it as it is (no descriptor creation, two copies and a reference count less). 'count' only counts how often that would happen, without changing anything: read the log line 'constant buffer views of title memory in place' first; if the share is near 0 the option has no use. Gain: unknown, depends on that share. Not measured. Risk: medium for 1 (every other write to the slot must forget the memo; reasoned from the code, not tested on the card; the contents shown are the same). When to use: 'count' once, then 1 only if the share is high. Needs the rebuilt freak-play.exe (loop 8a code) and VICTORY_PORT_CBV=1.",
+   "kind": "choice",
+   "name": "VICTORY_CBV_MEMO",
+   "default": "",
+   "values": [
+    {
+     "value": "",
+     "label": "Off (default)"
+    },
+    {
+     "value": "count",
+     "label": "count only"
+    },
+    {
+     "value": "1",
+     "label": "1: skip the same view"
+    }
+   ],
+   "presets": {
+    "low": "",
+    "medium": "",
+    "high": ""
+   },
+   "effect": "cpu",
+   "risk": "experimental",
+   "level": "advanced",
+   "requires": "",
+   "shader_cache": false
+  }
+ ]
+}

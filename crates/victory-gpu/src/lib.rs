@@ -61,6 +61,7 @@ mod loop6;
 mod loop7d;
 #[cfg(windows)]
 mod loop7g;
+mod loop8a;
 #[cfg(windows)]
 mod memtags;
 pub mod list;

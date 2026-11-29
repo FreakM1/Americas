@@ -191,6 +191,8 @@ pub(crate) struct HostHeap {
     /// The same for a slot whose descriptor is made and stays (else 0): what
     /// [`HostHeap::mirror`] asks first, without the lock. Changed under it.
     quick: Vec<std::sync::atomic::AtomicU64>,
+    /// What a dynamic slot's constant buffer view in place was last made from (`VICTORY_CBV_MEMO`).
+    memo: crate::loop8a::SlotMemo,
     /// The records of the title's heap as the pass over records copied in
     /// as bytes last saw them ([`Copied::changes`]). Made on first
     /// use.
@@ -1868,6 +1870,7 @@ impl HostHeap {
                 .collect(),
             made: Made::new(count as usize),
             quick: (0..count).map(|_| std::sync::atomic::AtomicU64::new(0)).collect(),
+            memo: crate::loop8a::SlotMemo::new(count),
             copied: Mutex::new(Vec::new()),
             waiting: Mutex::default(),
             away: Mutex::default(),
@@ -3221,6 +3224,7 @@ impl HostHeap {
     /// As [`HostHeap::copy_to`], from the slot `from`, which the card does not
     /// see.
     fn copy_from(&self, to: u32, from: D3D12_CPU_DESCRIPTOR_HANDLE) {
+        self.forget_memo(to);
         #[cfg(feature = "diagnostics")]
         if let Some(written) = self.written.get(to as usize) {
             written.store(crate::host::coarse_ms() as u32, std::sync::atomic::Ordering::Relaxed);
@@ -3523,6 +3527,16 @@ impl HostHeap {
             SizeInBytes: if gpu.is_multiple_of(256) { constant_bytes(size).min(((width - offset) & !255) as u32) } else { 0 },
         };
         let cbv = if cbv.SizeInBytes == 0 { D3D12_CONSTANT_BUFFER_VIEW_DESC::default() } else { cbv };
+        // VICTORY_CBV_MEMO: the slot was made from this and nothing wrote it since (and still
+        // holds the buffer): what is made below would be what is there.
+        let memo = crate::loop8a::memo_mode();
+        let buffer_at = windows::core::Interface::as_raw(buffer) as u64;
+        if memo != 0 && self.memo.same(index, buffer_at, gpu, size) {
+            if memo == 2 && self.holds_raw(index, buffer_at as *mut std::ffi::c_void) {
+                self.write_stride(index, 0);
+                return true;
+            }
+        }
         // SAFETY: slots of our heaps; the ranges lie in the live buffer (a
         // zero location makes a null constant buffer view).
         unsafe {
@@ -3533,6 +3547,9 @@ impl HostHeap {
         self.twin_made(index, true);
         self.write_stride(index, 0);
         self.keep(index, Some(buffer.clone()));
+        if memo != 0 {
+            self.memo.made(index, buffer_at, gpu, size);
+        }
         true
     }
 
@@ -3557,6 +3574,7 @@ impl HostHeap {
     }
 
     fn copy_to(&self, to: u32, which: u32) {
+        self.forget_memo(to);
         #[cfg(feature = "diagnostics")]
         if let Some(written) = self.written.get(to as usize) {
             written.store(crate::host::coarse_ms() as u32, std::sync::atomic::Ordering::Relaxed);
@@ -3571,6 +3589,21 @@ impl HostHeap {
         };
         // SAFETY: a slot of our heap, and one of this thread's heap slots.
         unsafe { host.device.CopyDescriptorsSimple(1, self.cpu(to), from, kind) };
+    }
+
+    /// Slot `to` (or the slot whose raw twin it is) is written by something else than
+    /// [`HostHeap::constant_raw_at`] (`VICTORY_CBV_MEMO`).
+    #[inline]
+    fn forget_memo(&self, to: u32) {
+        self.memo.forget(if self.raw != 0 && to >= self.raw { to - self.raw } else { to });
+    }
+
+    /// Whether slot `index` holds exactly the resource at `raw`.
+    fn holds_raw(&self, index: u32, raw: *mut std::ffi::c_void) -> bool {
+        use windows::core::Interface;
+        self.kept.get(index as usize).is_some_and(|slot| {
+            slot.lock().unwrap_or_else(|e| e.into_inner()).as_ref().is_some_and(|r| r.as_raw() == raw)
+        })
     }
 
     fn cpu(&self, index: u32) -> D3D12_CPU_DESCRIPTOR_HANDLE {

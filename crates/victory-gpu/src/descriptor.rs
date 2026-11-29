@@ -236,7 +236,7 @@ pub(crate) fn begin_sync_heaps() -> SyncedHeaps {
                 let mut r = rounds();
                 let mut asked = r.0 != r.1;
                 while !asked {
-                    let Some(every) = sync_early().filter(|_| last.elapsed().as_millis() < 500) else {
+                    let Some(every) = sync_early().filter(|_| last.elapsed().as_millis() < 500).map(crate::loop8a::early_every) else {
                         r = SYNC_ROUNDS.1.wait(r).unwrap_or_else(|e| e.into_inner());
                         asked = r.0 != r.1;
                         continue;
@@ -257,6 +257,7 @@ pub(crate) fn begin_sync_heaps() -> SyncedHeaps {
                 let _round =
                     crate::timeline::span(if asked { "the heaps' records, for a submission" } else { "the heaps' records, early" });
                 let _ = std::panic::catch_unwind(sync_heaps);
+                crate::loop8a::round_over(asked);
             }
         });
         THREAD.store(made.is_ok(), std::sync::atomic::Ordering::Release);
@@ -403,7 +404,7 @@ pub(crate) fn sync_heaps() {
         // since: a shader may pick them by index.
         let before = host.copied_before(frame);
         let of_tables = std::sync::atomic::AtomicU64::new(0);
-        crate::land::each_view(true, before.len().div_ceil(sync_jobs().1), &|n| {
+        crate::loop8a::each_view(true, before.len().div_ceil(sync_jobs().1), before.len(), &|n| {
             for &index in before.chunks(sync_jobs().1).nth(n).unwrap_or_default() {
                 if host.copied_tabled(index, frame) {
                     of_tables.fetch_add(1, Relaxed);
@@ -455,7 +456,7 @@ pub(crate) fn sync_heaps() {
         let samplers = heap.samplers();
         let in_place = sync_in_place() && step == 32 && crate::safecopy::on();
         let found: Vec<std::sync::Mutex<SyncPart>> = parts.chunks(pages_a_job).map(|_| Default::default()).collect();
-        crate::land::each_view(true, found.len(), &|n| {
+        crate::loop8a::each_view(true, found.len(), parts.len(), &|n| {
             let mut out = SyncPart::default();
             let mut page_bytes: Vec<u8> = Vec::new();
             let mut changed: Vec<u32> = Vec::new();
@@ -585,7 +586,7 @@ pub(crate) fn sync_heaps() {
         }
         spent[1] += since(began);
         let began = std::time::Instant::now();
-        crate::land::each_view(true, make.len().div_ceil(sync_jobs().1), &|n| {
+        crate::loop8a::each_view(true, make.len().div_ceil(sync_jobs().1), make.len(), &|n| {
             for &index in make.chunks(sync_jobs().1).nth(n).unwrap_or_default() {
                 host.mirror(index, start + u64::from(index) * step, false);
             }
@@ -608,6 +609,7 @@ pub(crate) fn sync_heaps() {
         count.fetch_add(n, Relaxed);
     }
     SYNC_SHORT.fetch_add(short, Relaxed);
+    crate::loop8a::round_found(pages + mirrored + tabled);
 }
 
 /// Pages [`sync_heaps`] read in place of which a part could not be read
