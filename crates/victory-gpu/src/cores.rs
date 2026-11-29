@@ -4,7 +4,7 @@
 
 /// The system's processor sets of group 0: each one's id, its efficiency
 /// class (higher is faster) and its core (which two of them may share).
-fn cpu_sets() -> Vec<(u32, u8, u8)> {
+fn cpu_layout() -> Vec<(u32, u8, u8, u8)> {
     use windows_sys::Win32::System::SystemInformation::{GetSystemCpuSetInformation, SYSTEM_CPU_SET_INFORMATION};
     use windows_sys::Win32::System::Threading::GetCurrentProcess;
     let mut bytes = 0u32;
@@ -24,11 +24,114 @@ fn cpu_sets() -> Vec<(u32, u8, u8)> {
         // SAFETY: the record's type is CpuSet (the only one there is).
         let set = unsafe { &info.Anonymous.CpuSet };
         if set.Group == 0 {
-            sets.push((set.Id, set.EfficiencyClass, set.CoreIndex));
+            sets.push((set.Id, set.EfficiencyClass, set.CoreIndex, set.LogicalProcessorIndex));
         }
         at += info.Size as usize;
     }
     sets
+}
+
+/// [`cpu_layout`] without the logical processor index.
+fn cpu_sets() -> Vec<(u32, u8, u8)> {
+    cpu_layout().into_iter().map(|(id, class, core, _)| (id, class, core)).collect()
+}
+
+/// A core for the submitting thread and the rest of the cores ([`split_cores`]).
+#[derive(Debug, PartialEq, Eq)]
+struct CoreSplit {
+    /// The own core's processor sets, and its first logical processor.
+    own: (Vec<u32>, u8),
+    /// The other cores' processor sets, and the first logical processor of each core.
+    others: (Vec<u32>, Vec<u8>),
+}
+
+/// Where the submitting thread goes with `VICTORY_SUBMIT_CORE` where all cores are alike (one
+/// class): the highest-numbered core (the first ones are where the system tends to put its
+/// interrupts), and the others' for the rest. `None` below four cores (the rest would be left
+/// with fewer than three), or where there are cores of two classes (`VICTORY_LANE_CORE`,
+/// [`keep_on_fast_cores`] are for those).
+fn split_cores(layout: &[(u32, u8, u8, u8)]) -> Option<CoreSplit> {
+    let best = layout.iter().map(|c| c.1).max()?;
+    if layout.iter().any(|c| c.1 != best) {
+        return None;
+    }
+    let mut cores: Vec<u8> = layout.iter().map(|c| c.2).collect();
+    cores.sort_unstable();
+    cores.dedup();
+    if cores.len() < 4 {
+        return None;
+    }
+    let own_core = *cores.last()?;
+    let first_logical = |core: u8| layout.iter().filter(|c| c.2 == core).map(|c| c.3).min();
+    let own = (
+        layout.iter().filter(|c| c.2 == own_core).map(|c| c.0).collect(),
+        first_logical(own_core)?,
+    );
+    let others = (
+        layout.iter().filter(|c| c.2 != own_core).map(|c| c.0).collect(),
+        cores.iter().filter(|&&c| c != own_core).filter_map(|&c| first_logical(c)).collect(),
+    );
+    Some(CoreSplit { own, others })
+}
+
+/// Tells the system which processor is the calling thread's ideal one (a hint it keeps unless
+/// that processor is busy with a thread it may not preempt).
+fn ideal_processor(logical: u8) -> bool {
+    use windows_sys::Win32::System::Kernel::PROCESSOR_NUMBER;
+    use windows_sys::Win32::System::Threading::{GetCurrentThread, SetThreadIdealProcessorEx};
+    let wanted = PROCESSOR_NUMBER { Group: 0, Number: logical, Reserved: 0 };
+    let mut before = PROCESSOR_NUMBER { Group: 0, Number: 0, Reserved: 0 };
+    // SAFETY: our own thread; two numbers of our own.
+    unsafe { SetThreadIdealProcessorEx(GetCurrentThread(), &wanted, &mut before) != 0 }
+}
+
+/// Where the calling thread of ours goes with `VICTORY_SUBMIT_CORE` / `VICTORY_SPREAD_THREADS`
+/// (nothing is asked of the system with both off). Called by every thread that asks to be kept on
+/// the fast cores, first: on a processor of one kind of core that call does nothing else.
+fn place(what: &str) {
+    use windows_sys::Win32::System::Threading::{
+        GetCurrentProcess, GetCurrentThread, SetProcessDefaultCpuSets, SetThreadSelectedCpuSets,
+    };
+    let (mode, spread) = (crate::loop7d::submit_core(), crate::loop7d::spread());
+    if mode == 0 {
+        return;
+    }
+    static SPLIT: std::sync::OnceLock<Option<CoreSplit>> = std::sync::OnceLock::new();
+    let Some(split) = SPLIT.get_or_init(|| {
+        let split = split_cores(&cpu_layout());
+        match &split {
+            Some(s) => tracing::info!(
+                core = s.own.1,
+                others = ?s.others.1,
+                mode,
+                "the submitting thread has a core of its own, where the cores are alike (VICTORY_SUBMIT_CORE)"
+            ),
+            None => tracing::info!("VICTORY_SUBMIT_CORE: fewer than four cores, or two kinds of them: nothing asked"),
+        }
+        split
+    }) else {
+        return;
+    };
+    if what == "victory-submit" {
+        let ok = ideal_processor(split.own.1);
+        if mode >= 2 {
+            // SAFETY: our own thread and process; the system's own set ids.
+            unsafe {
+                SetThreadSelectedCpuSets(GetCurrentThread(), split.own.0.as_ptr(), split.own.0.len() as u32);
+                static ONCE: std::sync::Once = std::sync::Once::new();
+                ONCE.call_once(|| {
+                    SetProcessDefaultCpuSets(GetCurrentProcess(), split.others.0.as_ptr(), split.others.0.len() as u32);
+                });
+            }
+        }
+        tracing::info!(ok, mode, logical = split.own.1, "the submitting thread is placed (VICTORY_SUBMIT_CORE)");
+    } else if spread && !split.others.1.is_empty() {
+        static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let logical = split.others.1[n % split.others.1.len()];
+        let ok = ideal_processor(logical);
+        tracing::debug!(what, ok, logical, "a thread is given an ideal processor (VICTORY_SPREAD_THREADS)");
+    }
 }
 
 /// The bytes of the last-level cache each processor set of group 0 shares,
@@ -250,6 +353,7 @@ fn ask(what: &str, from: u32) {
     use windows_sys::Win32::System::Threading::{
         GetCurrentThreadId, OpenThread, THREAD_SET_LIMITED_INFORMATION,
     };
+    place(what);
     if stage() < from {
         return;
     }
@@ -370,5 +474,47 @@ mod tests {
             (0..16).map(|n| (n, 1, n as u8 / 2 * 2)).chain((16..24).map(|n| (n, 0, n as u8))).collect();
         assert_eq!(fast_sets(&sets, true), (0..16).collect::<Vec<_>>());
         assert_eq!(fast_sets(&sets, false), (0..16).collect::<Vec<_>>());
+    }
+}
+
+#[cfg(test)]
+mod loop7d_tests {
+    use super::*;
+
+    /// `cores` cores of one class, `per` logical processors each, from set id 256.
+    fn alike(cores: u8, per: u8) -> Vec<(u32, u8, u8, u8)> {
+        (0..cores).flat_map(|c| (0..per).map(move |k| (256 + u32::from(c * per + k), 0, c, c * per + k))).collect()
+    }
+
+    #[test]
+    fn six_cores_of_one_kind_give_the_last_to_the_submitting_thread() {
+        let split = split_cores(&alike(6, 1)).unwrap();
+        assert_eq!(split.own, (vec![261], 5));
+        assert_eq!(split.others, ((256..261).collect(), vec![0, 1, 2, 3, 4]));
+    }
+
+    #[test]
+    fn with_two_threads_to_a_core_the_whole_core_is_its_own() {
+        let split = split_cores(&alike(6, 2)).unwrap();
+        assert_eq!(split.own, (vec![266, 267], 10));
+        assert_eq!(split.others.0.len(), 10);
+        assert_eq!(split.others.1, vec![0, 2, 4, 6, 8]);
+    }
+
+    #[test]
+    fn few_cores_or_two_kinds_of_them_ask_for_nothing() {
+        assert!(split_cores(&alike(3, 1)).is_none());
+        assert!(split_cores(&[]).is_none());
+        let mut two = alike(8, 1);
+        two[0].1 = 1;
+        assert!(split_cores(&two).is_none());
+    }
+
+    #[test]
+    fn our_own_machine_splits_or_is_too_small() {
+        if let Some(s) = split_cores(&cpu_layout()) {
+            assert!(!s.own.0.is_empty() && !s.others.0.is_empty());
+            assert!(s.own.0.iter().all(|id| !s.others.0.contains(id)));
+        }
     }
 }

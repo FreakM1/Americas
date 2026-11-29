@@ -233,25 +233,37 @@ fn bucket(size: u32) -> usize {
 }
 
 /// How many translating threads may run a stream at once
-/// (`VICTORY_THIN_ACTIVE`; 0: all of them).
+/// (`VICTORY_THIN_ACTIVE`; 0: all of them; with `VICTORY_THIN_ADAPT=1` the limit follows the load,
+/// between a least and a most: `crate::loop7d`).
 pub(crate) struct Gate {
-    cap: usize,
+    cap: AtomicUsize,
     active: AtomicUsize,
+    /// The least and the most the limit may be, if it follows the load.
+    adaptive: Option<(usize, usize)>,
 }
 
 impl Gate {
     pub(crate) const fn new(cap: usize) -> Self {
-        Gate { cap, active: AtomicUsize::new(0) }
+        Gate { cap: AtomicUsize::new(cap), active: AtomicUsize::new(0), adaptive: None }
+    }
+
+    /// A gate whose limit starts at `max` and is moved between `min` and `max` by the load.
+    pub(crate) const fn following_load(min: usize, max: usize) -> Self {
+        Gate { cap: AtomicUsize::new(max), active: AtomicUsize::new(0), adaptive: Some((min, max)) }
     }
 
     /// Takes a place if there is one (always, with no limit).
     pub(crate) fn enter(&self) -> bool {
-        if self.cap == 0 {
-            return true;
-        }
         let mut now = self.active.load(Relaxed);
         loop {
-            if now >= self.cap {
+            let cap = self.cap.load(Relaxed);
+            if cap == 0 {
+                return true;
+            }
+            if now >= cap {
+                if self.adaptive.is_some() {
+                    crate::loop7d::refused();
+                }
                 return false;
             }
             match self.active.compare_exchange_weak(now, now + 1, AcqRel, Relaxed) {
@@ -263,21 +275,30 @@ impl Gate {
 
     /// Gives the place back.
     pub(crate) fn leave(&self) {
-        if self.cap != 0 {
+        if self.cap.load(Relaxed) != 0 {
             self.active.fetch_sub(1, AcqRel);
+            if let Some((min, max)) = self.adaptive {
+                crate::loop7d::tick(&self.cap, min, max);
+            }
         }
     }
 
     pub(crate) fn limited(&self) -> bool {
-        self.cap != 0
+        self.cap.load(Relaxed) != 0
     }
 }
 
-/// The gate of the translating threads (`VICTORY_THIN_ACTIVE`).
+/// The gate of the translating threads (`VICTORY_THIN_ACTIVE`, or `VICTORY_THIN_ADAPT=1`).
 pub(crate) fn gate() -> &'static Gate {
     static GATE: OnceLock<Gate> = OnceLock::new();
     GATE.get_or_init(|| {
         let cap = std::env::var("VICTORY_THIN_ACTIVE").ok().and_then(|v| v.trim().parse::<usize>().ok()).unwrap_or(0).min(64);
+        if cap == 0 && crate::loop7d::adapt() {
+            // As many as `crate::list::thin` starts.
+            let threads = std::env::var("VICTORY_THIN_THREADS").ok().and_then(|v| v.trim().parse().ok()).unwrap_or(8usize).clamp(1, 32);
+            let min = crate::loop7d::adapt_min().min(threads);
+            return Gate::following_load(min, threads);
+        }
         Gate::new(cap)
     })
 }
