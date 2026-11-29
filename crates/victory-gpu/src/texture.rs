@@ -106,6 +106,8 @@ struct Last {
     asked: u64,
     /// The frame a partly mapped texture was last read in.
     partial: Option<u64>,
+    /// Bytes of the texture that were mapped at that look ([`partial_grow`]).
+    partial_mapped: u64,
     /// Until this frame a guarded texture is hashed at every check: its
     /// first checks, and after the hash found a change the guard had not
     /// seen ([`hot_textures`]). 0: not checked under the guard yet.
@@ -113,12 +115,46 @@ struct Last {
 }
 
 /// Frames a guarded texture is hashed at every check from its first check,
-/// and after the hash found a change the guard did not see.
-const HOT_FRAMES: u64 = 64;
+/// and after the hash found a change the guard did not see: 64, or
+/// `VICTORY_TEXTURE_HOT_FRAMES` (loop 7c). At 7 fps 64 frames are nine seconds of a full
+/// read, hash and compare of every texture that streams in, at every check; a smaller number
+/// (8-16) is cheaper and shows a texture the guard cannot see changing a little later.
+fn hot_frames() -> u64 {
+    static N: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
+    *N.get_or_init(|| env_count("VICTORY_TEXTURE_HOT_FRAMES", 64, 0))
+}
+
+/// How often (in frames, by texture address) a guarded texture the guard saw no write to is
+/// hashed anyway: 8, or `VICTORY_TEXTURE_HASH_EVERY` (loop 7c; at least 1).
+fn hash_every() -> u64 {
+    static N: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
+    *N.get_or_init(|| env_count("VICTORY_TEXTURE_HASH_EVERY", 8, 1))
+}
+
+/// A count from a switch, at least `least`; `default` if unset or unreadable.
+fn env_count(name: &str, default: u64, least: u64) -> u64 {
+    let n = std::env::var(name).ok().and_then(|v| v.trim().parse::<u64>().ok()).map_or(default, |n| n.max(least));
+    if n != default {
+        tracing::info!(n, "{name}: texture refresh pacing");
+    }
+    n
+}
+
+/// Loop 7c, `VICTORY_PARTIAL_GROW=1` (unset: off). A partly mapped texture is read again at
+/// most every 30 frames (4-6 s at 5-9 fps). A texture that streams in lands its mips in steps;
+/// an upload of the step that arrives inside those frames took the staging buffer as the last
+/// look left it, and if no later step came, the larger mips stayed zero (black or blurred
+/// ground) until something else made the texture due. With this on, a look also happens as
+/// soon as more of the texture is mapped than at the last look (the runtime's own record of
+/// its views: no question to the host).
+fn partial_grow() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| crate::switch::on("VICTORY_PARTIAL_GROW"))
+}
 
 /// Whether a guarded texture whose memory the hash found changed although
 /// the guard saw no write is hashed at every check for a while
-/// ([`HOT_FRAMES`]), not every eighth frame. A title that writes such a
+/// ([`hot_frames`]), not every eighth frame. A title that writes such a
 /// texture through another view of its pages (the guard sees none of it)
 /// every frame, a video's frames in a ring of three, showed each one up
 /// to eight frames late and in turns: the boot logo video and the loading
@@ -543,7 +579,10 @@ pub(crate) fn let_go_idle() {
     if map.is_empty() {
         return;
     }
-    let idle_ms = crate::host::ram_idle_ms(crate::residency::headroom());
+    let idle_ms = match crate::residency::early_idle_ms() {
+        Some(early) => early.min(crate::host::ram_idle_ms(crate::residency::headroom())),
+        None => crate::host::ram_idle_ms(crate::residency::headroom()),
+    };
     // A list that recorded an upload or a check holds the staging until it
     // is reset: one only the table holds is named by no list, recorded or
     // running.
@@ -1326,17 +1365,16 @@ impl Staging {
             && *GUARD.get_or_init(|| std::env::var_os("VICTORY_TEXTURE_GUARD").is_none_or(|v| v != "0"))
             && let Some((now, written)) = waited(1, || crate::watch::writes(start, start + size, true))
         {
-            const HASH_EVERY: u64 = 8;
             let unwritten = last.asked != 0 && written.iter().all(|&(_, w)| w <= last.asked);
             last.asked = now;
             let frame = crate::frame::current();
             let turn = frame
                 .wrapping_add((start >> 16) as u64)
-                .is_multiple_of(HASH_EVERY);
+                .is_multiple_of(hash_every());
             // A texture starts hot: one written that way from its first
             // frames on changes before the hash has ever caught it.
             if last.hot_until == 0 {
-                last.hot_until = frame + HOT_FRAMES;
+                last.hot_until = frame + hot_frames();
             }
             let hot = hot_textures() && frame < last.hot_until;
             if !exact && unwritten && !turn && !hot {
@@ -1347,7 +1385,7 @@ impl Staging {
         // A change the guard did not see: hashed at every check for a while.
         let found_blind = |last: &mut Last| {
             if blind && hot_textures() {
-                last.hot_until = crate::frame::current() + HOT_FRAMES;
+                last.hot_until = crate::frame::current() + hot_frames();
                 #[cfg(feature = "diagnostics")]
                 crate::copystat::add(crate::copystat::C::TexHot, 1);
             }
@@ -1378,10 +1416,14 @@ impl Staging {
             // unmapped pages is slow, and nothing tells us when pages
             // arrive): a mip that streams in shows up to 30 frames late.
             let frame = crate::frame::current();
-            if !exact && last.partial.is_some_and(|at| frame < at + 30) {
+            let grown = partial_grow() && mapped_bytes(self.memory, size) > last.partial_mapped;
+            if !exact && !grown && last.partial.is_some_and(|at| frame < at + 30) {
                 return 0;
             }
             last.partial = Some(frame);
+            if partial_grow() {
+                last.partial_mapped = mapped_bytes(self.memory, size);
+            }
             #[cfg(feature = "diagnostics")]
             crate::copystat::add(crate::copystat::C::TexHashed, size as u64);
             let changed = with_read(size, |read| {
