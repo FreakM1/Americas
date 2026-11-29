@@ -1225,14 +1225,14 @@
    "help": "How much the emulator writes to logs\\ultimo.log. The default writes warnings and per-frame statistics. Errors only saves some CPU and disk (not measured); Info is verbose and costs CPU and disk. Risk: with less logging, problems are harder to diagnose. Max FPS preset uses errors only.",
    "kind": "choice",
    "name": "VICTORY_LOG",
-   "default": "warn,victory_gpu::host=info,victory_gpu::copystat=info,victory_gpu::list=info,victory_gpu::port=info",
+   "default": "warn,victory_gpu::host=info,victory_gpu::copystat=info,victory_gpu::list=info,victory_gpu::port=info,victory_gpu::loop6=info,victory_gpu::loop2=info,victory_gpu::memtags=info",
    "values": [
     {
      "value": "error",
      "label": "Errors only (least CPU)"
     },
     {
-     "value": "warn,victory_gpu::host=info,victory_gpu::copystat=info,victory_gpu::list=info,victory_gpu::port=info",
+     "value": "warn,victory_gpu::host=info,victory_gpu::copystat=info,victory_gpu::list=info,victory_gpu::port=info,victory_gpu::loop6=info,victory_gpu::loop2=info,victory_gpu::memtags=info",
      "label": "Warnings + frame stats (default)"
     },
     {
@@ -1241,9 +1241,9 @@
     }
    ],
    "presets": {
-    "low": "error",
-    "medium": "warn,victory_gpu::host=info,victory_gpu::copystat=info,victory_gpu::list=info,victory_gpu::port=info",
-    "high": "warn,victory_gpu::host=info,victory_gpu::copystat=info,victory_gpu::list=info,victory_gpu::port=info"
+    "low": "warn,victory_gpu::host=info,victory_gpu::copystat=info,victory_gpu::list=info,victory_gpu::port=info,victory_gpu::loop6=info,victory_gpu::loop2=info,victory_gpu::memtags=info",
+    "medium": "warn,victory_gpu::host=info,victory_gpu::copystat=info,victory_gpu::list=info,victory_gpu::port=info,victory_gpu::loop6=info,victory_gpu::loop2=info,victory_gpu::memtags=info",
+    "high": "warn,victory_gpu::host=info,victory_gpu::copystat=info,victory_gpu::list=info,victory_gpu::port=info,victory_gpu::loop6=info,victory_gpu::loop2=info,victory_gpu::memtags=info"
    },
    "effect": "cpu",
    "risk": "safe",
