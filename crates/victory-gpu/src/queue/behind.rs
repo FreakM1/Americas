@@ -834,8 +834,11 @@ pub(super) fn submit(this: This, lists: &[This]) {
         let before = QUEUED.fetch_add(1, Relaxed);
         STATS[DEPTH].fetch_add(before, Relaxed);
         STATS[DEEPEST].fetch_max(before + 1, Relaxed);
+        let for_bound = recordings.clone();
         LANE.push(queue, [Job::Lists(queue, recordings)]);
         room(before + 1);
+        // `VICTORY_LEAD_LISTS`: not past this while too many lists are untranslated.
+        crate::loop9g::submitted(&for_bound);
         return;
     }
     let jobs = jobs_of(this, lists);
@@ -925,6 +928,8 @@ pub(super) fn present(
     let _waiting = crate::timeline::span("a present waits for the one before it to be sent");
     LANE.wait_presents(frames_most());
     STATS[AT_PRESENT].fetch_add(began.elapsed().as_micros() as u64, Relaxed);
+    // `VICTORY_LEAD_FRAMES`: and not while too many frames of ours are not shown.
+    crate::loop9g::title_presented();
 }
 
 /// For the frame-rate line.

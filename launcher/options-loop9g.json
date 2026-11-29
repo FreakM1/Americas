@@ -1,0 +1,234 @@
+{
+ "version": 1,
+ "note": "Options of loop 9g (docs/notes-loop9g.md): frame pacing and queue depth, so the title runs less far ahead of translation and the screen and the input lag stays low. Same schema as options-loop6.json. Defaults off. The launcher must load this file. All need the rebuilt freak-play.exe (loop 9g code). None changes the shader cache.",
+ "options": [
+  {
+   "id": "lead_log",
+   "tab": "performance",
+   "group": "cpu",
+   "suggested_group": "cpu",
+   "hardware": "any",
+   "label": "Log how far the title runs ahead (lead per frame)",
+   "help": "What it does: counters only, line 'LEAD per frame': frames the title is ahead of the host's Present, lists untranslated at a submit, ms the title waited for each bound, and ms from the title's present call to the host's Present call (the screen's refresh and compositor are not in it). Gain: none, it tells where the input lag sits. Risk: none. Needs the rebuilt freak-play.exe (loop 9g code). Read the log line 'LEAD per frame'.",
+   "kind": "toggle",
+   "name": "VICTORY_LEAD_LOG",
+   "default": "",
+   "values": [
+    {
+     "value": "",
+     "label": "Off (default)"
+    },
+    {
+     "value": "1",
+     "label": "On"
+    }
+   ],
+   "presets": {
+    "low": "",
+    "medium": "",
+    "high": ""
+   },
+   "effect": "stability",
+   "risk": "safe",
+   "level": "advanced",
+   "requires": "thin",
+   "shader_cache": false
+  },
+  {
+   "id": "lead_lists",
+   "tab": "performance",
+   "group": "cpu",
+   "suggested_group": "cpu",
+   "hardware": "any",
+   "label": "Bound untranslated lists the title may leave behind",
+   "help": "What it does: a submit call of the title does not return while more than this many of the lists it submitted are untranslated (needs VICTORY_THIN=1). The title stops piling up work the translators cannot reach. Gain: lower input lag (the lead shrinks from 2-3 frames toward the bound) and the title's CPU goes to the translators. Risk: medium: if translation is the bottleneck the frame rate does not rise and may fall a little (the title idles instead of recording ahead); a wait is cut after VICTORY_LEAD_WAIT_MS so it never hangs. Try 256 first (about one frame in the open world), then 128. Needs the rebuilt freak-play.exe (loop 9g code). Read the log line 'LEAD per frame'.",
+   "kind": "choice",
+   "name": "VICTORY_LEAD_LISTS",
+   "default": "",
+   "values": [
+    {
+     "value": "",
+     "label": "Off (default)"
+    },
+    {
+     "value": "512",
+     "label": "512 lists"
+    },
+    {
+     "value": "256",
+     "label": "256 lists"
+    },
+    {
+     "value": "128",
+     "label": "128 lists"
+    },
+    {
+     "value": "64",
+     "label": "64 lists"
+    }
+   ],
+   "presets": {
+    "low": "",
+    "medium": "",
+    "high": ""
+   },
+   "effect": "input",
+   "risk": "experimental",
+   "level": "advanced",
+   "requires": "thin",
+   "shader_cache": false
+  },
+  {
+   "id": "lead_frames",
+   "tab": "performance",
+   "group": "cpu",
+   "suggested_group": "cpu",
+   "hardware": "any",
+   "label": "Bound frames the title may run ahead of the host's Present",
+   "help": "What it does: a present call of the title does not return while more than this many frames it presented have not been shown by the host yet. 1 is the tightest (only the frame just presented is in the air). Needs the asynchronous submit line (VICTORY_THIN=1 or VICTORY_ASYNC_SUBMIT=1). Gain: input lag is capped at about this many frame times. Risk: medium: bounding the lead can lower the frame rate if translation or the card is the bottleneck; it frees the title's own CPU for the translators, which helps in the other case. A wait is cut after VICTORY_LEAD_WAIT_MS. Needs the rebuilt freak-play.exe (loop 9g code). Read the log line 'LEAD per frame'.",
+   "kind": "choice",
+   "name": "VICTORY_LEAD_FRAMES",
+   "default": "",
+   "values": [
+    {
+     "value": "",
+     "label": "Off (default)"
+    },
+    {
+     "value": "3",
+     "label": "3 frames"
+    },
+    {
+     "value": "2",
+     "label": "2 frames"
+    },
+    {
+     "value": "1",
+     "label": "1 frame"
+    }
+   ],
+   "presets": {
+    "low": "",
+    "medium": "",
+    "high": ""
+   },
+   "effect": "input",
+   "risk": "experimental",
+   "level": "advanced",
+   "requires": "thin",
+   "shader_cache": false
+  },
+  {
+   "id": "lead_wait_ms",
+   "tab": "performance",
+   "group": "cpu",
+   "suggested_group": "cpu",
+   "hardware": "any",
+   "label": "Longest wait for a lead bound (ms)",
+   "help": "What it does: the longest one submit or present call waits for VICTORY_LEAD_LISTS or VICTORY_LEAD_FRAMES (default 500 ms); then the call goes on and 'waits ran out' counts it. Gain: a bound can never hang the title. Risk: low. Needs the rebuilt freak-play.exe (loop 9g code). Read the log line 'LEAD per frame'.",
+   "kind": "choice",
+   "name": "VICTORY_LEAD_WAIT_MS",
+   "default": "",
+   "values": [
+    {
+     "value": "",
+     "label": "Off (default)"
+    },
+    {
+     "value": "100",
+     "label": "100 ms"
+    },
+    {
+     "value": "250",
+     "label": "250 ms"
+    },
+    {
+     "value": "1000",
+     "label": "1000 ms"
+    }
+   ],
+   "presets": {
+    "low": "",
+    "medium": "",
+    "high": ""
+   },
+   "effect": "stability",
+   "risk": "safe",
+   "level": "advanced",
+   "requires": "lead_lists",
+   "shader_cache": false
+  },
+  {
+   "id": "swap_latency",
+   "tab": "performance",
+   "group": "cpu",
+   "suggested_group": "cpu",
+   "hardware": "any",
+   "label": "Swap chain holds at most N frames (waitable object)",
+   "help": "What it does: the swap chain is made with a waitable object and SetMaximumFrameLatency(N); the host waits on it before it takes a back buffer, so the card and the compositor hold at most N frames of ours. Gain: lower input lag on the display side, 1-2 frames less than the default queue of 3. Risk: low-medium: with 1 the card cannot work on a frame while the last one is shown (fewer frames per second at the same lead); 2 is the usual compromise. The wait gives up after 250 ms. Needs the rebuilt freak-play.exe (loop 9g code). Read the log line 'LEAD per frame'.",
+   "kind": "choice",
+   "name": "VICTORY_SWAP_LATENCY",
+   "default": "",
+   "values": [
+    {
+     "value": "",
+     "label": "Off (default)"
+    },
+    {
+     "value": "1",
+     "label": "1 frame"
+    },
+    {
+     "value": "2",
+     "label": "2 frames"
+    },
+    {
+     "value": "3",
+     "label": "3 frames"
+    }
+   ],
+   "presets": {
+    "low": "",
+    "medium": "",
+    "high": ""
+   },
+   "effect": "input",
+   "risk": "experimental",
+   "level": "advanced",
+   "requires": "",
+   "shader_cache": false
+  },
+  {
+   "id": "swap_tearing",
+   "tab": "performance",
+   "group": "cpu",
+   "suggested_group": "cpu",
+   "hardware": "any",
+   "label": "Present at once (allow tearing)",
+   "help": "What it does: if the system allows tearing (DXGI_FEATURE_PRESENT_ALLOW_TEARING), the swap chain gets the flag and the host presents with DXGI_PRESENT_ALLOW_TEARING at sync interval 0: a frame goes to the screen at once instead of waiting for the next refresh. Gain: up to one refresh less delay, most visible at low frame rates. Risk: low-medium: a tear line can show; if the system does not allow it, nothing changes (the log says so). Needs the rebuilt freak-play.exe (loop 9g code). Read the log line 'LEAD per frame'.",
+   "kind": "toggle",
+   "name": "VICTORY_SWAP_TEARING",
+   "default": "",
+   "values": [
+    {
+     "value": "",
+     "label": "Off (default)"
+    },
+    {
+     "value": "1",
+     "label": "On"
+    }
+   ],
+   "presets": {
+    "low": "",
+    "medium": "",
+    "high": ""
+   },
+   "effect": "input",
+   "risk": "experimental",
+   "level": "advanced",
+   "requires": "",
+   "shader_cache": false
+  }
+ ]
+}
