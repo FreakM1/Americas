@@ -1,0 +1,102 @@
+{
+ "version": 1,
+ "note": "Options of loop 9e (docs/notes-loop9e.md): root views and the indirect call paths. Same schema as options-loop6.json. Defaults off. The launcher must load this file. All need the rebuilt freak-play.exe (loop 9e code). None changes the shader cache.",
+ "options": [
+  {
+   "id": "root_share",
+   "tab": "performance",
+   "group": "cpu",
+   "suggested_group": "cpu",
+   "hardware": "any",
+   "label": "Lists share the one-slot tables of root buffer views",
+   "help": "What it does: a root SRV is bound as a one-view table; today each list makes its own slot for each buffer it binds (a slot ask of the heap plus a descriptor creation) and gives it back when it has run. With this, a slot is found by what it shows (host buffer, offset, length), reference counted, so the second and later lists of a frame that bind the same mesh stream or arguments buffer take the existing slot. The slot shows exactly what a private one would; each list still brings the host copy up to date itself. Gain: part of the 'root views' time (1.1 s a frame summed over threads in the open world); how much depends on how many views repeat between lists (read ROOT SPLIT: found / made). Risk: low-medium (new shared table under one short lock; a slot lives until the last list holding it has run). Not measured.",
+   "kind": "toggle",
+   "name": "VICTORY_ROOT_SHARE",
+   "default": "",
+   "values": [
+    {
+     "value": "",
+     "label": "Off (default)"
+    },
+    {
+     "value": "1",
+     "label": "On"
+    }
+   ],
+   "presets": {
+    "low": "",
+    "medium": "",
+    "high": ""
+   },
+   "effect": "fps",
+   "risk": "experimental",
+   "level": "advanced",
+   "requires": "",
+   "shader_cache": false
+  },
+  {
+   "id": "root_split",
+   "tab": "performance",
+   "group": "cpu",
+   "suggested_group": "cpu",
+   "hardware": "any",
+   "label": "Log where a root view bind spends its time",
+   "help": "What it does: counters only, one line 'ROOT SPLIT per frame' on target victory_gpu::loop2: root SRV slot lookup/make, host copy refresh, table set, and the other root views, with calls, ms and microseconds per call. Gain: none by itself; says whether the 57 us per root-view phase is the slot, the refresh or the rest. Risk: none (a clock read per part). Not measured.",
+   "kind": "toggle",
+   "name": "VICTORY_ROOT_SPLIT",
+   "default": "",
+   "values": [
+    {
+     "value": "",
+     "label": "Off (default)"
+    },
+    {
+     "value": "1",
+     "label": "On"
+    }
+   ],
+   "presets": {
+    "low": "",
+    "medium": "",
+    "high": ""
+   },
+   "effect": "fps",
+   "risk": "safe",
+   "level": "advanced",
+   "requires": "",
+   "shader_cache": false
+  },
+  {
+   "id": "indirect_split",
+   "tab": "performance",
+   "group": "cpu",
+   "suggested_group": "cpu",
+   "hardware": "any",
+   "label": "Log where an indirect draw spends its time",
+   "help": "What it does: counters only, one line 'INDIRECT SPLIT per frame': execute_indirect split into its front (lookups, signature), the clamp, the bind and the ExecuteIndirect call, and how many calls were served by a batch, a window or a clamp pass of their own. Gain: none by itself; tells whether the 430 us per indirect call is bind (expected) or the clamp. Risk: none. Not measured.",
+   "kind": "toggle",
+   "name": "VICTORY_INDIRECT_SPLIT",
+   "default": "",
+   "values": [
+    {
+     "value": "",
+     "label": "Off (default)"
+    },
+    {
+     "value": "1",
+     "label": "On"
+    }
+   ],
+   "presets": {
+    "low": "",
+    "medium": "",
+    "high": ""
+   },
+   "effect": "fps",
+   "risk": "safe",
+   "level": "advanced",
+   "requires": "",
+   "shader_cache": false
+  }
+ ]
+}

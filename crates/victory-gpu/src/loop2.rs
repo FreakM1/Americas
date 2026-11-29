@@ -290,6 +290,7 @@ pub(crate) fn log(frames: f64, names: &[&str]) {
     crate::loop9a::log(frames);
     crate::loop9b::log(frames);
     crate::loop9c::log(frames);
+    crate::loop9e::log(frames);
     if barrier_log() {
         let taken = GROUPS.lock().unwrap_or_else(|e| e.into_inner()).take();
         if let Some((calls, map)) = taken {
