@@ -1,405 +1,406 @@
 {
- "version": 1,
- "note": "Options of the second CPU loop (docs-loop2-cpu.md). Same schema as options-extra.json plus hardware and suggested_group. Defaults off. Not merged into options.json; all need a rebuilt freak-play.exe (the code is not in bin\\ yet). THIN, JOIN_PARTS, QUEUE_MARKS, QUEUE_BATCH, WC_NO_BACK and FRESH_OPEN are already in options.json/options-extra.json: test them from there.",
- "options": [
-  {
-   "id": "uav_dedup",
-   "tab": "performance",
-   "group": "cpu",
-   "suggested_group": "cpu",
-   "hardware": "any",
-   "label": "Skip repeated GPU waits",
-   "help": "What it does: of the title's waits for every earlier shader write (857 barrier groups a frame in the boat scene, each a full GPU wait), one that directly repeats the one before it (only state calls between) records nothing. Needs 'Thin lists' (the translating threads decide it). Gain: fewer GPU pipeline drains and host commands; unknown how many repeat (the log line \"waits for every earlier shader write ... directly after another\" counts them even with this off). Risk: low-medium; nothing is skipped that has work between, but a wrong guess would show as flicker or missing shader results. Off if the image changes. Use when: GPU time is high (68 ms with 3.9k draws) and the count in the log line is large. Not measured on this PC.",
-   "kind": "toggle",
-   "name": "VICTORY_UAV_DEDUP",
-   "default": "0",
-   "values": [
+  "version": 1,
+  "note": "Options of the second CPU loop (docs-loop2-cpu.md). Same schema as options-extra.json plus hardware and suggested_group. Defaults off. Not merged into options.json; all need a rebuilt freak-play.exe (the code is not in bin\\ yet). THIN, JOIN_PARTS, QUEUE_MARKS, QUEUE_BATCH, WC_NO_BACK and FRESH_OPEN are already in options.json/options-extra.json: test them from there.",
+  "options": [
     {
-     "value": "0",
-     "label": "Off (default)"
+      "id": "uav_dedup",
+      "tab": "performance",
+      "group": "cpu",
+      "suggested_group": "cpu",
+      "hardware": "any",
+      "label": "Skip repeated GPU waits",
+      "help": "What it does: of the title's waits for every earlier shader write (857 barrier groups a frame in the boat scene, each a full GPU wait), one that directly repeats the one before it (only state calls between) records nothing. Needs 'Thin lists' (the translating threads decide it). Gain: fewer GPU pipeline drains and host commands; unknown how many repeat (the log line \"waits for every earlier shader write ... directly after another\" counts them even with this off). Risk: low-medium; nothing is skipped that has work between, but a wrong guess would show as flicker or missing shader results. Off if the image changes. Use when: GPU time is high (68 ms with 3.9k draws) and the count in the log line is large. Not measured on this PC.",
+      "kind": "toggle",
+      "name": "VICTORY_UAV_DEDUP",
+      "default": "0",
+      "values": [
+        {
+          "value": "0",
+          "label": "Off (default)"
+        },
+        {
+          "value": "1",
+          "label": "On (experimental)"
+        }
+      ],
+      "presets": {
+        "low": "0",
+        "medium": "0",
+        "high": "0"
+      },
+      "effect": "cpu",
+      "risk": "experimental",
+      "level": "advanced",
+      "requires": "",
+      "shader_cache": false
     },
     {
-     "value": "1",
-     "label": "On (experimental)"
-    }
-   ],
-   "presets": {
-    "low": "0",
-    "medium": "0",
-    "high": "0"
-   },
-   "effect": "cpu",
-   "risk": "experimental",
-   "level": "advanced",
-   "requires": "",
-   "shader_cache": false
-  },
-  {
-   "id": "barrier_log",
-   "tab": "performance",
-   "group": "cpu",
-   "suggested_group": "cpu",
-   "hardware": "any",
-   "label": "Log barrier group shapes",
-   "help": "What it does: counts the sync/access/layout bits of the title's barrier groups and lists the commonest shapes in the log every 10 s. Gain: none (a measurement); decides whether most of the 857 waits a frame could be narrowed safely. Risk: none for the image; a few reads of the title memory per barrier call. Use when: once, for one session in the heavy scene, then send the log line \"the title barrier group calls per frame\". Not measured on this PC.",
-   "kind": "toggle",
-   "name": "VICTORY_BARRIER_LOG",
-   "default": "0",
-   "values": [
-    {
-     "value": "0",
-     "label": "Off (default)"
+      "id": "barrier_log",
+      "tab": "performance",
+      "group": "cpu",
+      "suggested_group": "cpu",
+      "hardware": "any",
+      "label": "Log barrier group shapes",
+      "help": "What it does: counts the sync/access/layout bits of the title's barrier groups and lists the commonest shapes in the log every 10 s. Gain: none (a measurement); decides whether most of the 857 waits a frame could be narrowed safely. Risk: none for the image; a few reads of the title memory per barrier call. Use when: once, for one session in the heavy scene, then send the log line \"the title barrier group calls per frame\". Not measured on this PC.",
+      "kind": "toggle",
+      "name": "VICTORY_BARRIER_LOG",
+      "default": "0",
+      "values": [
+        {
+          "value": "0",
+          "label": "Off (default)"
+        },
+        {
+          "value": "1",
+          "label": "On (experimental)"
+        }
+      ],
+      "presets": {
+        "low": "0",
+        "medium": "0",
+        "high": "0"
+      },
+      "effect": "stability",
+      "risk": "experimental",
+      "level": "advanced",
+      "requires": "",
+      "shader_cache": false
     },
     {
-     "value": "1",
-     "label": "On (experimental)"
-    }
-   ],
-   "presets": {
-    "low": "0",
-    "medium": "0",
-    "high": "0"
-   },
-   "effect": "stability",
-   "risk": "experimental",
-   "level": "advanced",
-   "requires": "",
-   "shader_cache": false
-  },
-  {
-   "id": "thin_ops",
-   "tab": "performance",
-   "group": "cpu",
-   "suggested_group": "cpu",
-   "hardware": "any",
-   "label": "Time list calls by kind",
-   "help": "What it does: times every list call the translating threads make and logs the time per kind (draw, tables, constants, copies ...). Gain: none (a measurement); shows where the 229 ms a frame of list translation goes. Risk: two clock reads per call (about 1 ms a frame). Use when: once, in the heavy scene, to choose the next CPU change. Not measured on this PC.",
-   "kind": "toggle",
-   "name": "VICTORY_THIN_OPS",
-   "default": "0",
-   "values": [
-    {
-     "value": "0",
-     "label": "Off (default)"
+      "id": "thin_ops",
+      "tab": "performance",
+      "group": "cpu",
+      "suggested_group": "cpu",
+      "hardware": "any",
+      "label": "Time list calls by kind",
+      "help": "What it does: times every list call the translating threads make and logs the time per kind (draw, tables, constants, copies ...). Gain: none (a measurement); shows where the 229 ms a frame of list translation goes. Risk: two clock reads per call (about 1 ms a frame). Use when: once, in the heavy scene, to choose the next CPU change. Not measured on this PC.",
+      "kind": "toggle",
+      "name": "VICTORY_THIN_OPS",
+      "default": "0",
+      "values": [
+        {
+          "value": "0",
+          "label": "Off (default)"
+        },
+        {
+          "value": "1",
+          "label": "On (experimental)"
+        }
+      ],
+      "presets": {
+        "low": "0",
+        "medium": "0",
+        "high": "0",
+        "very_low": "1"
+      },
+      "effect": "stability",
+      "risk": "experimental",
+      "level": "advanced",
+      "requires": "",
+      "shader_cache": false
     },
     {
-     "value": "1",
-     "label": "On (experimental)"
-    }
-   ],
-   "presets": {
-    "low": "0",
-    "medium": "0",
-    "high": "0"
-   },
-   "effect": "stability",
-   "risk": "experimental",
-   "level": "advanced",
-   "requires": "",
-   "shader_cache": false
-  },
-  {
-   "id": "thin_priority",
-   "tab": "performance",
-   "group": "cpu",
-   "suggested_group": "cpu",
-   "hardware": "any",
-   "label": "Priority of list translating threads",
-   "help": "What it does: sets the thread priority of the threads that translate lists, -2 (lowest) to 2 (highest) relative to the process. Empty: as the code does (normal). Gain: on six busy cores the thread that submits waits for translators that may not be running; the log line \"lists finished translating ... after the title closed them\" says if so. May shorten the frame; may starve other threads. Risk: medium; no image risk, can lower or raise FPS. Use when: that log line shows lists finishing translation more than 1 ms late. Not measured on this PC.",
-   "kind": "number",
-   "name": "VICTORY_THIN_PRIORITY",
-   "default": "",
-   "presets": {
-    "low": "",
-    "medium": "",
-    "high": ""
-   },
-   "effect": "cpu",
-   "risk": "experimental",
-   "level": "advanced",
-   "requires": "",
-   "shader_cache": false,
-   "min": -2,
-   "max": 2,
-   "step": 1
-  },
-  {
-   "id": "submit_priority",
-   "tab": "performance",
-   "group": "cpu",
-   "suggested_group": "cpu",
-   "hardware": "any",
-   "label": "Priority of the submitting thread",
-   "help": "What it does: sets the priority of the thread that prepares and sends submissions, -2 to 2 (the code uses 1, above normal). Empty: 1. Gain: a higher value lets it preempt helpers when it wakes; unknown. Risk: medium; 2 can starve the helpers it waits for. Use when: after trying the translators priority; one value per run. Not measured on this PC.",
-   "kind": "number",
-   "name": "VICTORY_SUBMIT_PRIORITY",
-   "default": "",
-   "presets": {
-    "low": "",
-    "medium": "",
-    "high": ""
-   },
-   "effect": "cpu",
-   "risk": "experimental",
-   "level": "advanced",
-   "requires": "",
-   "shader_cache": false,
-   "min": -2,
-   "max": 2,
-   "step": 1
-  },
-  {
-   "id": "relay_priority",
-   "tab": "performance",
-   "group": "cpu",
-   "suggested_group": "cpu",
-   "hardware": "any",
-   "label": "Priority of the copy-back thread",
-   "help": "What it does: sets the priority of the thread that lands flights (the frame line copying back), -2 to 2. Empty: normal. Gain: unknown; its 60 ms a frame runs beside the submitting thread. Risk: medium; no image risk. Use when: only if the other priorities did not help. Not measured on this PC.",
-   "kind": "number",
-   "name": "VICTORY_RELAY_PRIORITY",
-   "default": "",
-   "presets": {
-    "low": "",
-    "medium": "",
-    "high": ""
-   },
-   "effect": "cpu",
-   "risk": "experimental",
-   "level": "advanced",
-   "requires": "",
-   "shader_cache": false,
-   "min": -2,
-   "max": 2,
-   "step": 1
-  },
-  {
-   "id": "late_priority",
-   "tab": "performance",
-   "group": "cpu",
-   "suggested_group": "cpu",
-   "hardware": "any",
-   "label": "Priority of the list-reset thread",
-   "help": "What it does: sets the priority of the thread that resets landed host lists (43 ms a frame in the boat scene) and looks at what queues hold, -2 to 2. Empty: normal. Gain: lowering it (-1 or -2) lets the threads the frame waits for run first; unknown. Risk: low; the lists wait longer to be reused (a pool of 512 absorbs it). Use when: with the CPU at 100% and the reset time high. Not measured on this PC.",
-   "kind": "number",
-   "name": "VICTORY_LATE_PRIORITY",
-   "default": "",
-   "presets": {
-    "low": "",
-    "medium": "",
-    "high": ""
-   },
-   "effect": "cpu",
-   "risk": "experimental",
-   "level": "advanced",
-   "requires": "",
-   "shader_cache": false,
-   "min": -2,
-   "max": 2,
-   "step": 1
-  },
-  {
-   "id": "queue_due_outside",
-   "tab": "performance",
-   "group": "cpu",
-   "suggested_group": "cpu",
-   "hardware": "highcpu",
-   "label": "Texture queue: order outside the lock",
-   "help": "What it does: the pass over textures picked by index gathers the due slots and the census under the queue's lock and sorts them after letting it go (VIctory-NVIDIA 2de963d). Gain: the author saw 1-5 ms of lock hold per pass gone, and the title threads that note slots stop waiting; neutral otherwise (the log says 5,900 slots waiting). Risk: very low; same order, same slots. Use when: any time; test with the heap pass line of the log. Not measured on this PC.",
-   "kind": "toggle",
-   "name": "VICTORY_QUEUE_DUE_OUTSIDE",
-   "default": "0",
-   "values": [
-    {
-     "value": "0",
-     "label": "Off (default)"
+      "id": "thin_priority",
+      "tab": "performance",
+      "group": "cpu",
+      "suggested_group": "cpu",
+      "hardware": "any",
+      "label": "Priority of list translating threads",
+      "help": "What it does: sets the thread priority of the threads that translate lists, -2 (lowest) to 2 (highest) relative to the process. Empty: as the code does (normal). Gain: on six busy cores the thread that submits waits for translators that may not be running; the log line \"lists finished translating ... after the title closed them\" says if so. May shorten the frame; may starve other threads. Risk: medium; no image risk, can lower or raise FPS. Use when: that log line shows lists finishing translation more than 1 ms late. Not measured on this PC.",
+      "kind": "number",
+      "name": "VICTORY_THIN_PRIORITY",
+      "default": "",
+      "presets": {
+        "low": "",
+        "medium": "",
+        "high": ""
+      },
+      "effect": "cpu",
+      "risk": "experimental",
+      "level": "advanced",
+      "requires": "",
+      "shader_cache": false,
+      "min": -2,
+      "max": 2,
+      "step": 1
     },
     {
-     "value": "1",
-     "label": "On (experimental)"
-    }
-   ],
-   "presets": {
-    "low": "0",
-    "medium": "0",
-    "high": "0"
-   },
-   "effect": "cpu",
-   "risk": "experimental",
-   "level": "advanced",
-   "requires": "",
-   "shader_cache": false
-  },
-  {
-   "id": "view_once",
-   "tab": "performance",
-   "group": "cpu",
-   "suggested_group": "cpu",
-   "hardware": "highcpu",
-   "label": "Texture pass: read each view once",
-   "help": "What it does: the pass over textures picked by index reads a slot's view once per turn instead of up to four times under the views table's read lock (VIctory-NVIDIA 13dca45). Gain: the author saw other threads wait 86-383 ms per 5 s of a cutscene for that lock; less lock traffic here too. Risk: low; the view may change between the reads, using the first is as if the second came earlier. Use when: any time, with Show after on. Not measured on this PC.",
-   "kind": "toggle",
-   "name": "VICTORY_VIEW_ONCE",
-   "default": "0",
-   "values": [
-    {
-     "value": "0",
-     "label": "Off (default)"
+      "id": "submit_priority",
+      "tab": "performance",
+      "group": "cpu",
+      "suggested_group": "cpu",
+      "hardware": "any",
+      "label": "Priority of the submitting thread",
+      "help": "What it does: sets the priority of the thread that prepares and sends submissions, -2 to 2 (the code uses 1, above normal). Empty: 1. Gain: a higher value lets it preempt helpers when it wakes; unknown. Risk: medium; 2 can starve the helpers it waits for. Use when: after trying the translators priority; one value per run. Not measured on this PC.",
+      "kind": "number",
+      "name": "VICTORY_SUBMIT_PRIORITY",
+      "default": "",
+      "presets": {
+        "low": "",
+        "medium": "",
+        "high": ""
+      },
+      "effect": "cpu",
+      "risk": "experimental",
+      "level": "advanced",
+      "requires": "",
+      "shader_cache": false,
+      "min": -2,
+      "max": 2,
+      "step": 1
     },
     {
-     "value": "1",
-     "label": "On (experimental)"
-    }
-   ],
-   "presets": {
-    "low": "0",
-    "medium": "0",
-    "high": "0"
-   },
-   "effect": "cpu",
-   "risk": "experimental",
-   "level": "advanced",
-   "requires": "",
-   "shader_cache": false
-  },
-  {
-   "id": "placed_words",
-   "tab": "performance",
-   "group": "cpu",
-   "suggested_group": "cpu",
-   "hardware": "any",
-   "label": "Placed views: ignore unused words",
-   "help": "What it does: words of a placed view's description that its kind does not use (padding the title leaves unwritten) are left out of its shape, so one view is one shape (VIctory-NVIDIA 4eead67/144aca0). In the 28/11 log the shapes grew from 8,421 to 1,422,020 in 18 minutes (limit 4,194,304). Gain: avoids the slowdown after about an hour in the world when the shapes are full; no gain in a short session. Risk: low-medium; changes the key of placed views (look for spots on faces or textures). Use when: long sessions; pair with Ownerless views cap. Not measured on this PC.",
-   "kind": "toggle",
-   "name": "VICTORY_PLACED_WORDS",
-   "default": "0",
-   "values": [
-    {
-     "value": "0",
-     "label": "Off (default)"
+      "id": "relay_priority",
+      "tab": "performance",
+      "group": "cpu",
+      "suggested_group": "cpu",
+      "hardware": "any",
+      "label": "Priority of the copy-back thread",
+      "help": "What it does: sets the priority of the thread that lands flights (the frame line copying back), -2 to 2. Empty: normal. Gain: unknown; its 60 ms a frame runs beside the submitting thread. Risk: medium; no image risk. Use when: only if the other priorities did not help. Not measured on this PC.",
+      "kind": "number",
+      "name": "VICTORY_RELAY_PRIORITY",
+      "default": "",
+      "presets": {
+        "low": "",
+        "medium": "",
+        "high": ""
+      },
+      "effect": "cpu",
+      "risk": "experimental",
+      "level": "advanced",
+      "requires": "",
+      "shader_cache": false,
+      "min": -2,
+      "max": 2,
+      "step": 1
     },
     {
-     "value": "1",
-     "label": "On (experimental)"
-    }
-   ],
-   "presets": {
-    "low": "0",
-    "medium": "0",
-    "high": "0"
-   },
-   "effect": "stability",
-   "risk": "experimental",
-   "level": "advanced",
-   "requires": "",
-   "shader_cache": false
-  },
-  {
-   "id": "ownerless_views",
-   "tab": "performance",
-   "group": "cpu",
-   "suggested_group": "cpu",
-   "hardware": "any",
-   "label": "Ownerless views kept",
-   "help": "What it does: keeps at most this many table entries of views no resource releases (constant buffer views and placed views that did not fit a record); older ones go stale (VIctory-NVIDIA 89fd936). Empty or 0: all, as before. The author used 1048576. Gain: stops the table growing for the whole run once the shapes are full (author: 16.7 GB after 70 minutes, frame rate halved). Risk: low; a descriptor naming a freed entry reads as no view for that slot. Use when: long sessions only. Not measured on this PC.",
-   "kind": "number",
-   "name": "VICTORY_OWNERLESS_VIEWS",
-   "default": "",
-   "presets": {
-    "low": "",
-    "medium": "",
-    "high": ""
-   },
-   "effect": "stability",
-   "risk": "experimental",
-   "level": "advanced",
-   "requires": "",
-   "shader_cache": false,
-   "min": 0,
-   "max": 4194304,
-   "step": 65536
-  },
-  {
-   "id": "guard_hot",
-   "tab": "performance",
-   "group": "cpu",
-   "suggested_group": "cpu",
-   "hardware": "any",
-   "label": "Guards: rest for blocks written again and again (ms)",
-   "help": "What it does: a guarded block the title writes again within this many ms after its last rest ends rests that long (left writable, told as written at every asking) instead of being guarded again (VIctory-NVIDIA 71fb272). Empty: off. Gain: targets the 34.8 ms a frame all threads wait for the guards lock in the boat scene (242 blocks made read-only, 231 faults a frame); the author left it off without an FPS figure. Risk: medium-low; more bytes copied per refresh, none lost. Use when: after trying Guard rest 10000 and 30000 us; try 50. Not measured on this PC.",
-   "kind": "number",
-   "name": "VICTORY_GUARD_HOT",
-   "default": "",
-   "presets": {
-    "low": "",
-    "medium": "",
-    "high": ""
-   },
-   "effect": "cpu",
-   "risk": "experimental",
-   "level": "advanced",
-   "requires": "",
-   "shader_cache": false,
-   "min": 0,
-   "max": 1000,
-   "step": 10
-  },
-  {
-   "id": "guard_rest",
-   "tab": "performance",
-   "group": "cpu",
-   "suggested_group": "cpu",
-   "hardware": "any",
-   "label": "Guards: first rest of a written block (us)",
-   "help": "What it does: how long a block the title has just written is left writable by those that take it (code default 3000 us). No code needed; longer means fewer re-guards. Gain: fewer faults and protection changes (log: guards N waits, blocks made read-only); more bytes copied per asking. Risk: low; nothing is lost, only more copying. Use when: test 10000 then 30000, one per run. Not measured on this PC.",
-   "kind": "number",
-   "name": "VICTORY_GUARD_REST",
-   "default": "",
-   "presets": {
-    "low": "",
-    "medium": "",
-    "high": ""
-   },
-   "effect": "cpu",
-   "risk": "experimental",
-   "level": "advanced",
-   "requires": "",
-   "shader_cache": false,
-   "min": 0,
-   "max": 100000,
-   "step": 1000
-  },
-  {
-   "id": "dstorage_log",
-   "tab": "performance",
-   "group": "cpu",
-   "suggested_group": "cpu",
-   "hardware": "any",
-   "label": "Log streaming map costs",
-   "help": "What it does: writes a per-second line of map/unmap/commit calls and ms (file path in the variable; set it to a file, not 1). Gain: none (a measurement); decides whether the soft-views work is worth doing. Risk: none. Use when: once, walking in the heavy scene. Not measured on this PC.",
-   "kind": "choice",
-   "name": "VICTORY_DSTORAGE_LOG",
-   "default": "",
-   "values": [
-    {
-     "value": "",
-     "label": "Off (default)"
+      "id": "late_priority",
+      "tab": "performance",
+      "group": "cpu",
+      "suggested_group": "cpu",
+      "hardware": "any",
+      "label": "Priority of the list-reset thread",
+      "help": "What it does: sets the priority of the thread that resets landed host lists (43 ms a frame in the boat scene) and looks at what queues hold, -2 to 2. Empty: normal. Gain: lowering it (-1 or -2) lets the threads the frame waits for run first; unknown. Risk: low; the lists wait longer to be reused (a pool of 512 absorbs it). Use when: with the CPU at 100% and the reset time high. Not measured on this PC.",
+      "kind": "number",
+      "name": "VICTORY_LATE_PRIORITY",
+      "default": "",
+      "presets": {
+        "low": "",
+        "medium": "",
+        "high": ""
+      },
+      "effect": "cpu",
+      "risk": "experimental",
+      "level": "advanced",
+      "requires": "",
+      "shader_cache": false,
+      "min": -2,
+      "max": 2,
+      "step": 1
     },
     {
-     "value": "%LOCALAPPDATA%\\VIctory\\stream.log",
-     "label": "On (writes stream.log)"
+      "id": "queue_due_outside",
+      "tab": "performance",
+      "group": "cpu",
+      "suggested_group": "cpu",
+      "hardware": "highcpu",
+      "label": "Texture queue: order outside the lock",
+      "help": "What it does: the pass over textures picked by index gathers the due slots and the census under the queue's lock and sorts them after letting it go (VIctory-NVIDIA 2de963d). Gain: the author saw 1-5 ms of lock hold per pass gone, and the title threads that note slots stop waiting; neutral otherwise (the log says 5,900 slots waiting). Risk: very low; same order, same slots. Use when: any time; test with the heap pass line of the log. Not measured on this PC.",
+      "kind": "toggle",
+      "name": "VICTORY_QUEUE_DUE_OUTSIDE",
+      "default": "0",
+      "values": [
+        {
+          "value": "0",
+          "label": "Off (default)"
+        },
+        {
+          "value": "1",
+          "label": "On (experimental)"
+        }
+      ],
+      "presets": {
+        "low": "0",
+        "medium": "0",
+        "high": "0"
+      },
+      "effect": "cpu",
+      "risk": "experimental",
+      "level": "advanced",
+      "requires": "",
+      "shader_cache": false
+    },
+    {
+      "id": "view_once",
+      "tab": "performance",
+      "group": "cpu",
+      "suggested_group": "cpu",
+      "hardware": "highcpu",
+      "label": "Texture pass: read each view once",
+      "help": "What it does: the pass over textures picked by index reads a slot's view once per turn instead of up to four times under the views table's read lock (VIctory-NVIDIA 13dca45). Gain: the author saw other threads wait 86-383 ms per 5 s of a cutscene for that lock; less lock traffic here too. Risk: low; the view may change between the reads, using the first is as if the second came earlier. Use when: any time, with Show after on. Not measured on this PC.",
+      "kind": "toggle",
+      "name": "VICTORY_VIEW_ONCE",
+      "default": "0",
+      "values": [
+        {
+          "value": "0",
+          "label": "Off (default)"
+        },
+        {
+          "value": "1",
+          "label": "On (experimental)"
+        }
+      ],
+      "presets": {
+        "low": "0",
+        "medium": "0",
+        "high": "0"
+      },
+      "effect": "cpu",
+      "risk": "experimental",
+      "level": "advanced",
+      "requires": "",
+      "shader_cache": false
+    },
+    {
+      "id": "placed_words",
+      "tab": "performance",
+      "group": "cpu",
+      "suggested_group": "cpu",
+      "hardware": "any",
+      "label": "Placed views: ignore unused words",
+      "help": "What it does: words of a placed view's description that its kind does not use (padding the title leaves unwritten) are left out of its shape, so one view is one shape (VIctory-NVIDIA 4eead67/144aca0). In the 28/11 log the shapes grew from 8,421 to 1,422,020 in 18 minutes (limit 4,194,304). Gain: avoids the slowdown after about an hour in the world when the shapes are full; no gain in a short session. Risk: low-medium; changes the key of placed views (look for spots on faces or textures). Use when: long sessions; pair with Ownerless views cap. Not measured on this PC.",
+      "kind": "toggle",
+      "name": "VICTORY_PLACED_WORDS",
+      "default": "0",
+      "values": [
+        {
+          "value": "0",
+          "label": "Off (default)"
+        },
+        {
+          "value": "1",
+          "label": "On (experimental)"
+        }
+      ],
+      "presets": {
+        "low": "0",
+        "medium": "0",
+        "high": "0"
+      },
+      "effect": "stability",
+      "risk": "experimental",
+      "level": "advanced",
+      "requires": "",
+      "shader_cache": false
+    },
+    {
+      "id": "ownerless_views",
+      "tab": "performance",
+      "group": "cpu",
+      "suggested_group": "cpu",
+      "hardware": "any",
+      "label": "Ownerless views kept",
+      "help": "What it does: keeps at most this many table entries of views no resource releases (constant buffer views and placed views that did not fit a record); older ones go stale (VIctory-NVIDIA 89fd936). Empty or 0: all, as before. The author used 1048576. Gain: stops the table growing for the whole run once the shapes are full (author: 16.7 GB after 70 minutes, frame rate halved). Risk: low; a descriptor naming a freed entry reads as no view for that slot. Use when: long sessions only. Not measured on this PC.",
+      "kind": "number",
+      "name": "VICTORY_OWNERLESS_VIEWS",
+      "default": "",
+      "presets": {
+        "low": "",
+        "medium": "",
+        "high": ""
+      },
+      "effect": "stability",
+      "risk": "experimental",
+      "level": "advanced",
+      "requires": "",
+      "shader_cache": false,
+      "min": 0,
+      "max": 4194304,
+      "step": 65536
+    },
+    {
+      "id": "guard_hot",
+      "tab": "performance",
+      "group": "cpu",
+      "suggested_group": "cpu",
+      "hardware": "any",
+      "label": "Guards: rest for blocks written again and again (ms)",
+      "help": "What it does: a guarded block the title writes again within this many ms after its last rest ends rests that long (left writable, told as written at every asking) instead of being guarded again (VIctory-NVIDIA 71fb272). Empty: off. Gain: targets the 34.8 ms a frame all threads wait for the guards lock in the boat scene (242 blocks made read-only, 231 faults a frame); the author left it off without an FPS figure. Risk: medium-low; more bytes copied per refresh, none lost. Use when: after trying Guard rest 10000 and 30000 us; try 50. Not measured on this PC.",
+      "kind": "number",
+      "name": "VICTORY_GUARD_HOT",
+      "default": "",
+      "presets": {
+        "low": "",
+        "medium": "",
+        "high": ""
+      },
+      "effect": "cpu",
+      "risk": "experimental",
+      "level": "advanced",
+      "requires": "",
+      "shader_cache": false,
+      "min": 0,
+      "max": 1000,
+      "step": 10
+    },
+    {
+      "id": "guard_rest",
+      "tab": "performance",
+      "group": "cpu",
+      "suggested_group": "cpu",
+      "hardware": "any",
+      "label": "Guards: first rest of a written block (us)",
+      "help": "What it does: how long a block the title has just written is left writable by those that take it (code default 3000 us). No code needed; longer means fewer re-guards. Gain: fewer faults and protection changes (log: guards N waits, blocks made read-only); more bytes copied per asking. Risk: low; nothing is lost, only more copying. Use when: test 10000 then 30000, one per run. Not measured on this PC.",
+      "kind": "number",
+      "name": "VICTORY_GUARD_REST",
+      "default": "",
+      "presets": {
+        "low": "",
+        "medium": "",
+        "high": ""
+      },
+      "effect": "cpu",
+      "risk": "experimental",
+      "level": "advanced",
+      "requires": "",
+      "shader_cache": false,
+      "min": 0,
+      "max": 100000,
+      "step": 1000
+    },
+    {
+      "id": "dstorage_log",
+      "tab": "performance",
+      "group": "cpu",
+      "suggested_group": "cpu",
+      "hardware": "any",
+      "label": "Log streaming map costs",
+      "help": "What it does: writes a per-second line of map/unmap/commit calls and ms (file path in the variable; set it to a file, not 1). Gain: none (a measurement); decides whether the soft-views work is worth doing. Risk: none. Use when: once, walking in the heavy scene. Not measured on this PC.",
+      "kind": "choice",
+      "name": "VICTORY_DSTORAGE_LOG",
+      "default": "",
+      "values": [
+        {
+          "value": "",
+          "label": "Off (default)"
+        },
+        {
+          "value": "%LOCALAPPDATA%\\VIctory\\stream.log",
+          "label": "On (writes stream.log)"
+        }
+      ],
+      "presets": {
+        "low": "",
+        "medium": "",
+        "high": ""
+      },
+      "effect": "stability",
+      "risk": "experimental",
+      "level": "advanced",
+      "requires": "",
+      "shader_cache": false
     }
-   ],
-   "presets": {
-    "low": "",
-    "medium": "",
-    "high": ""
-   },
-   "effect": "stability",
-   "risk": "experimental",
-   "level": "advanced",
-   "requires": "",
-   "shader_cache": false
-  }
- ]
+  ]
 }

@@ -1,238 +1,239 @@
 {
- "version": 1,
- "note": "Options of loop 7c (docs/notes-loop7c.md): texture refresh pacing and behaviour under low commit. Same schema as options-loop6.json. Defaults off. The launcher must load this file. All need the rebuilt freak-play.exe (loop 7c code). None changes the shader cache.",
- "options": [
-  {
-   "id": "partial_grow",
-   "tab": "performance",
-   "group": "advanced",
-   "suggested_group": "advanced",
-   "hardware": "any",
-   "label": "Re-read a streaming texture as soon as more of it arrives",
-   "help": "What it does: a texture that is only partly in memory (terrain, road and sand textures while they stream in) is read again at most every 30 frames, 4-6 s at 5-9 fps; an upload that happens in between uses the old, smaller contents, and if no later step arrives the large mips stay empty (black or blurred ground). With 1 a read also happens as soon as the runtime maps more of the texture than at the last read. Gain: ground that stays black or pixelated for seconds should fill sooner; not measured. Cost: more full reads of streaming textures (about 0.3 ms per MB). Risk: low (only more reads). When to use: black road or sand under you at speed. Needs the rebuilt freak-play.exe (loop 7c code). Cause is a hypothesis from reading the code.",
-   "kind": "toggle",
-   "name": "VICTORY_PARTIAL_GROW",
-   "default": "",
-   "values": [
+  "version": 1,
+  "note": "Options of loop 7c (docs/notes-loop7c.md): texture refresh pacing and behaviour under low commit. Same schema as options-loop6.json. Defaults off. The launcher must load this file. All need the rebuilt freak-play.exe (loop 7c code). None changes the shader cache.",
+  "options": [
     {
-     "value": "",
-     "label": "Off (default)"
+      "id": "partial_grow",
+      "tab": "performance",
+      "group": "advanced",
+      "suggested_group": "advanced",
+      "hardware": "any",
+      "label": "Re-read a streaming texture as soon as more of it arrives",
+      "help": "What it does: a texture that is only partly in memory (terrain, road and sand textures while they stream in) is read again at most every 30 frames, 4-6 s at 5-9 fps; an upload that happens in between uses the old, smaller contents, and if no later step arrives the large mips stay empty (black or blurred ground). With 1 a read also happens as soon as the runtime maps more of the texture than at the last read. Gain: ground that stays black or pixelated for seconds should fill sooner; not measured. Cost: more full reads of streaming textures (about 0.3 ms per MB). Risk: low (only more reads). When to use: black road or sand under you at speed. Needs the rebuilt freak-play.exe (loop 7c code). Cause is a hypothesis from reading the code.",
+      "kind": "toggle",
+      "name": "VICTORY_PARTIAL_GROW",
+      "default": "",
+      "values": [
+        {
+          "value": "",
+          "label": "Off (default)"
+        },
+        {
+          "value": "1",
+          "label": "On"
+        }
+      ],
+      "presets": {
+        "low": "",
+        "medium": "",
+        "high": "",
+        "very_low": "1"
+      },
+      "effect": "quality",
+      "risk": "safe",
+      "level": "advanced",
+      "requires": "",
+      "shader_cache": false
     },
     {
-     "value": "1",
-     "label": "On"
+      "id": "hot_frames",
+      "tab": "performance",
+      "group": "advanced",
+      "suggested_group": "advanced",
+      "hardware": "any",
+      "label": "Frames a new texture is hashed at every check",
+      "help": "What it does: a guarded texture is read, hashed and compared at every check for its first 64 frames (9 s at 7 fps) to catch changes the write guard cannot see. Fewer frames means less CPU in 'TEX REF'. Gain: part of the 6-95 ms a frame of texture refresh while the world streams, if most of it is these hashes; not measured. Risk: medium: a texture that the title paints through another view of its pages (videos, loading animations) may show a change later or flicker. Use 16 first, 0 to turn it off. Default 64. Needs the rebuilt freak-play.exe (loop 7c code).",
+      "kind": "choice",
+      "name": "VICTORY_TEXTURE_HOT_FRAMES",
+      "default": "",
+      "values": [
+        {
+          "value": "",
+          "label": "Off (default)"
+        },
+        {
+          "value": "32",
+          "label": "32 frames"
+        },
+        {
+          "value": "16",
+          "label": "16 frames"
+        },
+        {
+          "value": "8",
+          "label": "8 frames"
+        },
+        {
+          "value": "0",
+          "label": "None"
+        }
+      ],
+      "presets": {
+        "low": "",
+        "medium": "",
+        "high": ""
+      },
+      "effect": "cpu",
+      "risk": "needs-test",
+      "level": "advanced",
+      "requires": "",
+      "shader_cache": false
+    },
+    {
+      "id": "hash_every",
+      "tab": "performance",
+      "group": "advanced",
+      "suggested_group": "advanced",
+      "hardware": "any",
+      "label": "Hash a quiet guarded texture every N frames",
+      "help": "What it does: a texture the write guard saw no write to is still hashed every 8 frames, by its address, to find writes through other views. Larger N means fewer full reads. Gain: less TEX REF time with many textures in view; not measured. Risk: medium: a change the guard cannot see shows up to N frames late. Default 8; try 16 or 32. Needs the rebuilt freak-play.exe (loop 7c code).",
+      "kind": "choice",
+      "name": "VICTORY_TEXTURE_HASH_EVERY",
+      "default": "",
+      "values": [
+        {
+          "value": "",
+          "label": "Off (default)"
+        },
+        {
+          "value": "16",
+          "label": "Every 16"
+        },
+        {
+          "value": "32",
+          "label": "Every 32"
+        },
+        {
+          "value": "64",
+          "label": "Every 64"
+        }
+      ],
+      "presets": {
+        "low": "",
+        "medium": "",
+        "high": ""
+      },
+      "effect": "cpu",
+      "risk": "needs-test",
+      "level": "advanced",
+      "requires": "",
+      "shader_cache": false
+    },
+    {
+      "id": "commit_reserve",
+      "tab": "performance",
+      "group": "advanced",
+      "suggested_group": "advanced",
+      "hardware": "any",
+      "label": "Commit headroom (MiB) under which texture passes stop",
+      "help": "What it does: under 512 MiB of free commit ('left to commit' in the log, CMT in the panel) no texture pass runs at all (256 MiB for material bakes, 1024 MiB to grow a new upload block). With 256 the passes run down to 256 MiB, with 128 down to 128. Gain: textures keep loading on a PC whose paging file is small; the log showed the headroom under 1.5 GiB in about 30 percent of the samples, lowest 303 MB; not measured. Risk: HIGH: a lower reserve gives the game and the emulator less room before an out-of-memory crash. When to use: only if the page file cannot be enlarged (Set-PageFile.cmd is the real fix). Needs the rebuilt freak-play.exe (loop 7c code).",
+      "kind": "choice",
+      "name": "VICTORY_COMMIT_RESERVE_MB",
+      "default": "",
+      "values": [
+        {
+          "value": "",
+          "label": "Off (default)"
+        },
+        {
+          "value": "384",
+          "label": "384"
+        },
+        {
+          "value": "256",
+          "label": "256"
+        },
+        {
+          "value": "128",
+          "label": "128"
+        }
+      ],
+      "presets": {
+        "low": "",
+        "medium": "",
+        "high": ""
+      },
+      "effect": "stability",
+      "risk": "experimental",
+      "level": "advanced",
+      "requires": "",
+      "shader_cache": false
+    },
+    {
+      "id": "commit_trickle",
+      "tab": "performance",
+      "group": "advanced",
+      "suggested_group": "advanced",
+      "hardware": "any",
+      "label": "Keep loading one texture slot per 100 ms under the reserve",
+      "help": "What it does: instead of refusing the whole texture pass when the free commit is under the reserve (512 MiB), one slot is admitted every 100 ms while at least this many MiB are left. Gain: the ground gets some detail instead of staying black while the headroom is low; not measured. Risk: medium: a texture of tens of MB per admission, with only the floor left. Use 256 first. Needs the rebuilt freak-play.exe (loop 7c code).",
+      "kind": "choice",
+      "name": "VICTORY_COMMIT_TRICKLE",
+      "default": "",
+      "values": [
+        {
+          "value": "",
+          "label": "Off (default)"
+        },
+        {
+          "value": "384",
+          "label": "Floor 384 MiB"
+        },
+        {
+          "value": "256",
+          "label": "Floor 256 MiB"
+        }
+      ],
+      "presets": {
+        "low": "",
+        "medium": "",
+        "high": ""
+      },
+      "effect": "memory",
+      "risk": "needs-test",
+      "level": "advanced",
+      "requires": "",
+      "shader_cache": false
+    },
+    {
+      "id": "commit_release",
+      "tab": "performance",
+      "group": "advanced",
+      "suggested_group": "advanced",
+      "hardware": "any",
+      "label": "Let go of idle texture buffers sooner when commit is low",
+      "help": "What it does: while the free commit is under 1.5 GiB, the system-memory staging buffers of textures not sampled for 500 ms (normally 2 to 10 s) are let go, before the upload limits bite. Gain: more free commit for the upload limits (hypothesis, size depends on the scene: the log shows 'texture_staging_mib' in the memory-pressure line); not measured. Risk: low to medium: a texture sampled again is detiled and uploaded again, more CPU. Needs the rebuilt freak-play.exe (loop 7c code).",
+      "kind": "choice",
+      "name": "VICTORY_COMMIT_RELEASE",
+      "default": "",
+      "values": [
+        {
+          "value": "",
+          "label": "Off (default)"
+        },
+        {
+          "value": "1",
+          "label": "500 ms"
+        },
+        {
+          "value": "250",
+          "label": "250 ms"
+        },
+        {
+          "value": "1000",
+          "label": "1000 ms"
+        }
+      ],
+      "presets": {
+        "low": "",
+        "medium": "",
+        "high": ""
+      },
+      "effect": "memory",
+      "risk": "safe",
+      "level": "advanced",
+      "requires": "",
+      "shader_cache": false
     }
-   ],
-   "presets": {
-    "low": "",
-    "medium": "",
-    "high": ""
-   },
-   "effect": "quality",
-   "risk": "safe",
-   "level": "advanced",
-   "requires": "",
-   "shader_cache": false
-  },
-  {
-   "id": "hot_frames",
-   "tab": "performance",
-   "group": "advanced",
-   "suggested_group": "advanced",
-   "hardware": "any",
-   "label": "Frames a new texture is hashed at every check",
-   "help": "What it does: a guarded texture is read, hashed and compared at every check for its first 64 frames (9 s at 7 fps) to catch changes the write guard cannot see. Fewer frames means less CPU in 'TEX REF'. Gain: part of the 6-95 ms a frame of texture refresh while the world streams, if most of it is these hashes; not measured. Risk: medium: a texture that the title paints through another view of its pages (videos, loading animations) may show a change later or flicker. Use 16 first, 0 to turn it off. Default 64. Needs the rebuilt freak-play.exe (loop 7c code).",
-   "kind": "choice",
-   "name": "VICTORY_TEXTURE_HOT_FRAMES",
-   "default": "",
-   "values": [
-    {
-     "value": "",
-     "label": "Off (default)"
-    },
-    {
-     "value": "32",
-     "label": "32 frames"
-    },
-    {
-     "value": "16",
-     "label": "16 frames"
-    },
-    {
-     "value": "8",
-     "label": "8 frames"
-    },
-    {
-     "value": "0",
-     "label": "None"
-    }
-   ],
-   "presets": {
-    "low": "",
-    "medium": "",
-    "high": ""
-   },
-   "effect": "cpu",
-   "risk": "needs-test",
-   "level": "advanced",
-   "requires": "",
-   "shader_cache": false
-  },
-  {
-   "id": "hash_every",
-   "tab": "performance",
-   "group": "advanced",
-   "suggested_group": "advanced",
-   "hardware": "any",
-   "label": "Hash a quiet guarded texture every N frames",
-   "help": "What it does: a texture the write guard saw no write to is still hashed every 8 frames, by its address, to find writes through other views. Larger N means fewer full reads. Gain: less TEX REF time with many textures in view; not measured. Risk: medium: a change the guard cannot see shows up to N frames late. Default 8; try 16 or 32. Needs the rebuilt freak-play.exe (loop 7c code).",
-   "kind": "choice",
-   "name": "VICTORY_TEXTURE_HASH_EVERY",
-   "default": "",
-   "values": [
-    {
-     "value": "",
-     "label": "Off (default)"
-    },
-    {
-     "value": "16",
-     "label": "Every 16"
-    },
-    {
-     "value": "32",
-     "label": "Every 32"
-    },
-    {
-     "value": "64",
-     "label": "Every 64"
-    }
-   ],
-   "presets": {
-    "low": "",
-    "medium": "",
-    "high": ""
-   },
-   "effect": "cpu",
-   "risk": "needs-test",
-   "level": "advanced",
-   "requires": "",
-   "shader_cache": false
-  },
-  {
-   "id": "commit_reserve",
-   "tab": "performance",
-   "group": "advanced",
-   "suggested_group": "advanced",
-   "hardware": "any",
-   "label": "Commit headroom (MiB) under which texture passes stop",
-   "help": "What it does: under 512 MiB of free commit ('left to commit' in the log, CMT in the panel) no texture pass runs at all (256 MiB for material bakes, 1024 MiB to grow a new upload block). With 256 the passes run down to 256 MiB, with 128 down to 128. Gain: textures keep loading on a PC whose paging file is small; the log showed the headroom under 1.5 GiB in about 30 percent of the samples, lowest 303 MB; not measured. Risk: HIGH: a lower reserve gives the game and the emulator less room before an out-of-memory crash. When to use: only if the page file cannot be enlarged (Set-PageFile.cmd is the real fix). Needs the rebuilt freak-play.exe (loop 7c code).",
-   "kind": "choice",
-   "name": "VICTORY_COMMIT_RESERVE_MB",
-   "default": "",
-   "values": [
-    {
-     "value": "",
-     "label": "Off (default)"
-    },
-    {
-     "value": "384",
-     "label": "384"
-    },
-    {
-     "value": "256",
-     "label": "256"
-    },
-    {
-     "value": "128",
-     "label": "128"
-    }
-   ],
-   "presets": {
-    "low": "",
-    "medium": "",
-    "high": ""
-   },
-   "effect": "stability",
-   "risk": "experimental",
-   "level": "advanced",
-   "requires": "",
-   "shader_cache": false
-  },
-  {
-   "id": "commit_trickle",
-   "tab": "performance",
-   "group": "advanced",
-   "suggested_group": "advanced",
-   "hardware": "any",
-   "label": "Keep loading one texture slot per 100 ms under the reserve",
-   "help": "What it does: instead of refusing the whole texture pass when the free commit is under the reserve (512 MiB), one slot is admitted every 100 ms while at least this many MiB are left. Gain: the ground gets some detail instead of staying black while the headroom is low; not measured. Risk: medium: a texture of tens of MB per admission, with only the floor left. Use 256 first. Needs the rebuilt freak-play.exe (loop 7c code).",
-   "kind": "choice",
-   "name": "VICTORY_COMMIT_TRICKLE",
-   "default": "",
-   "values": [
-    {
-     "value": "",
-     "label": "Off (default)"
-    },
-    {
-     "value": "384",
-     "label": "Floor 384 MiB"
-    },
-    {
-     "value": "256",
-     "label": "Floor 256 MiB"
-    }
-   ],
-   "presets": {
-    "low": "",
-    "medium": "",
-    "high": ""
-   },
-   "effect": "memory",
-   "risk": "needs-test",
-   "level": "advanced",
-   "requires": "",
-   "shader_cache": false
-  },
-  {
-   "id": "commit_release",
-   "tab": "performance",
-   "group": "advanced",
-   "suggested_group": "advanced",
-   "hardware": "any",
-   "label": "Let go of idle texture buffers sooner when commit is low",
-   "help": "What it does: while the free commit is under 1.5 GiB, the system-memory staging buffers of textures not sampled for 500 ms (normally 2 to 10 s) are let go, before the upload limits bite. Gain: more free commit for the upload limits (hypothesis, size depends on the scene: the log shows 'texture_staging_mib' in the memory-pressure line); not measured. Risk: low to medium: a texture sampled again is detiled and uploaded again, more CPU. Needs the rebuilt freak-play.exe (loop 7c code).",
-   "kind": "choice",
-   "name": "VICTORY_COMMIT_RELEASE",
-   "default": "",
-   "values": [
-    {
-     "value": "",
-     "label": "Off (default)"
-    },
-    {
-     "value": "1",
-     "label": "500 ms"
-    },
-    {
-     "value": "250",
-     "label": "250 ms"
-    },
-    {
-     "value": "1000",
-     "label": "1000 ms"
-    }
-   ],
-   "presets": {
-    "low": "",
-    "medium": "",
-    "high": ""
-   },
-   "effect": "memory",
-   "risk": "safe",
-   "level": "advanced",
-   "requires": "",
-   "shader_cache": false
-  }
- ]
+  ]
 }

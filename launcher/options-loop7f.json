@@ -1,114 +1,115 @@
 ﻿{
-    "version":  1,
-    "note":  "Options of loop 7f (docs/notes-loop7f.md): the title\u0027s idle waits (MWAITX/MONITORX emulation), XMA decoder wake-ups, DStorage workers. Same schema as options-loop6.json. All default off. The launcher must load this file (Freak-Launcher.ps1 lists options files by name; it does not list this one yet). New code needs the rebuilt freak-play.exe (loop 7f); VICTORY_WAIT_BACKOFF and VICTORY_DSTORAGE_WORKERS already exist in the current exe.",
-    "options":  [
-                    {
-                        "id":  "mwaitx_patient",
-                        "tab":  "performance",
-                        "group":  "cpu",
-                        "suggested_group":  "cpu",
-                        "hardware":  "any",
-                        "label":  "Sleeping idle waits: longer sleeps when nothing happens",
-                        "help":  "What it does: on top of the previous option. A wait that slept goes on as the same wait (without it every wake spins another 50 us), sleeps double from 1 ms up to the cap while the watched 8 bytes do not move, and a monitored address that is not 8-aligned sleeps on the aligned 8 bytes around it (otherwise such waits keep spinning; the log line says \"address not 8-aligned\" if that happens). Gain: fewer wake-ups and less spin for idle title threads; not measured. Risk: medium-high. A writer that wakes nobody is seen up to the cap late (4 ms by default), which can add latency to a job queue the title polls with MWAITX. Use when: the previous option helped and the log still shows spinning or unaligned waits. Needs VICTORY_MWAITX_SLEEP=1. Not measured.",
-                        "kind":  "toggle",
-                        "name":  "VICTORY_MWAITX_PATIENT",
-                        "default":  "",
-                        "values":  [
-                                       {
-                                           "value":  "",
-                                           "label":  "Off (default)"
-                                       },
-                                       {
-                                           "value":  "1",
-                                           "label":  "On"
-                                       }
-                                   ],
-                        "presets":  {
-                                        "low":  "",
-                                        "medium":  "",
-                                        "high":  ""
-                                    },
-                        "effect":  "cpu",
-                        "risk":  "needs-test",
-                        "level":  "advanced",
-                        "requires":  "mwaitx_sleep",
-                        "shader_cache":  false
-                    },
-                    {
-                        "id":  "mwaitx_max_ms",
-                        "tab":  "performance",
-                        "group":  "cpu",
-                        "suggested_group":  "cpu",
-                        "hardware":  "any",
-                        "label":  "Longest sleep of a patient idle wait",
-                        "help":  "What it does: cap, in milliseconds, of the doubling sleeps of the patient wait (default 4 when the patient option is on). Larger means less CPU and more worst-case wake-up delay for a writer that wakes nobody. Gain: not measured. Risk: medium (latency of job queues). Use when: testing the previous option; try 2 before 8. Needs VICTORY_MWAITX_PATIENT=1.",
-                        "kind":  "choice",
-                        "name":  "VICTORY_MWAITX_MAX_MS",
-                        "default":  "",
-                        "values":  [
-                                       {
-                                           "value":  "",
-                                           "label":  "Off (default)"
-                                       },
-                                       {
-                                           "value":  "2",
-                                           "label":  "2 ms"
-                                       },
-                                       {
-                                           "value":  "4",
-                                           "label":  "4 ms"
-                                       },
-                                       {
-                                           "value":  "8",
-                                           "label":  "8 ms"
-                                       }
-                                   ],
-                        "presets":  {
-                                        "low":  "",
-                                        "medium":  "",
-                                        "high":  ""
-                                    },
-                        "effect":  "cpu",
-                        "risk":  "needs-test",
-                        "level":  "advanced",
-                        "requires":  "mwaitx_patient",
-                        "shader_cache":  false
-                    },
-                    {
-                        "id":  "xma_idle",
-                        "tab":  "performance",
-                        "group":  "cpu",
-                        "suggested_group":  "cpu",
-                        "hardware":  "any",
-                        "label":  "XMA audio decoder: stop waking every 2 ms when idle",
-                        "help":  "What it does: the XMA decoder thread wakes 500 times a second even with nothing to decode. 1: with no voice enabled it sleeps until the title sends a command. 2: also wakes only every 8 ms while voices are enabled but none has room to fill. Gain: small, loop 6 estimated 0.2 percent of one core; not measured. Risk: 1 low; 2 low-medium (a voice that the title refills without a command may start up to 8 ms late: a click at worst). Use when: testing; try 1. Not measured.",
-                        "kind":  "choice",
-                        "name":  "VICTORY_XMA_IDLE",
-                        "default":  "",
-                        "values":  [
-                                       {
-                                           "value":  "",
-                                           "label":  "Off (default)"
-                                       },
-                                       {
-                                           "value":  "1",
-                                           "label":  "1: sleep when no voice is enabled"
-                                       },
-                                       {
-                                           "value":  "2",
-                                           "label":  "2: also 8 ms when no voice needs filling"
-                                       }
-                                   ],
-                        "presets":  {
-                                        "low":  "",
-                                        "medium":  "",
-                                        "high":  ""
-                                    },
-                        "effect":  "cpu",
-                        "risk":  "safe",
-                        "level":  "advanced",
-                        "requires":  "",
-                        "shader_cache":  false
-                    }
-                ]
+  "version": 1,
+  "note": "Options of loop 7f (docs/notes-loop7f.md): the title's idle waits (MWAITX/MONITORX emulation), XMA decoder wake-ups, DStorage workers. Same schema as options-loop6.json. All default off. The launcher must load this file (Freak-Launcher.ps1 lists options files by name; it does not list this one yet). New code needs the rebuilt freak-play.exe (loop 7f); VICTORY_WAIT_BACKOFF and VICTORY_DSTORAGE_WORKERS already exist in the current exe.",
+  "options": [
+    {
+      "id": "mwaitx_patient",
+      "tab": "performance",
+      "group": "cpu",
+      "suggested_group": "cpu",
+      "hardware": "any",
+      "label": "Sleeping idle waits: longer sleeps when nothing happens",
+      "help": "What it does: on top of the previous option. A wait that slept goes on as the same wait (without it every wake spins another 50 us), sleeps double from 1 ms up to the cap while the watched 8 bytes do not move, and a monitored address that is not 8-aligned sleeps on the aligned 8 bytes around it (otherwise such waits keep spinning; the log line says \"address not 8-aligned\" if that happens). Gain: fewer wake-ups and less spin for idle title threads; not measured. Risk: medium-high. A writer that wakes nobody is seen up to the cap late (4 ms by default), which can add latency to a job queue the title polls with MWAITX. Use when: the previous option helped and the log still shows spinning or unaligned waits. Needs VICTORY_MWAITX_SLEEP=1. Not measured.",
+      "kind": "toggle",
+      "name": "VICTORY_MWAITX_PATIENT",
+      "default": "",
+      "values": [
+        {
+          "value": "",
+          "label": "Off (default)"
+        },
+        {
+          "value": "1",
+          "label": "On"
+        }
+      ],
+      "presets": {
+        "low": "",
+        "medium": "",
+        "high": "",
+        "very_low": "1"
+      },
+      "effect": "cpu",
+      "risk": "needs-test",
+      "level": "advanced",
+      "requires": "mwaitx_sleep",
+      "shader_cache": false
+    },
+    {
+      "id": "mwaitx_max_ms",
+      "tab": "performance",
+      "group": "cpu",
+      "suggested_group": "cpu",
+      "hardware": "any",
+      "label": "Longest sleep of a patient idle wait",
+      "help": "What it does: cap, in milliseconds, of the doubling sleeps of the patient wait (default 4 when the patient option is on). Larger means less CPU and more worst-case wake-up delay for a writer that wakes nobody. Gain: not measured. Risk: medium (latency of job queues). Use when: testing the previous option; try 2 before 8. Needs VICTORY_MWAITX_PATIENT=1.",
+      "kind": "choice",
+      "name": "VICTORY_MWAITX_MAX_MS",
+      "default": "",
+      "values": [
+        {
+          "value": "",
+          "label": "Off (default)"
+        },
+        {
+          "value": "2",
+          "label": "2 ms"
+        },
+        {
+          "value": "4",
+          "label": "4 ms"
+        },
+        {
+          "value": "8",
+          "label": "8 ms"
+        }
+      ],
+      "presets": {
+        "low": "",
+        "medium": "",
+        "high": ""
+      },
+      "effect": "cpu",
+      "risk": "needs-test",
+      "level": "advanced",
+      "requires": "mwaitx_patient",
+      "shader_cache": false
+    },
+    {
+      "id": "xma_idle",
+      "tab": "performance",
+      "group": "cpu",
+      "suggested_group": "cpu",
+      "hardware": "any",
+      "label": "XMA audio decoder: stop waking every 2 ms when idle",
+      "help": "What it does: the XMA decoder thread wakes 500 times a second even with nothing to decode. 1: with no voice enabled it sleeps until the title sends a command. 2: also wakes only every 8 ms while voices are enabled but none has room to fill. Gain: small, loop 6 estimated 0.2 percent of one core; not measured. Risk: 1 low; 2 low-medium (a voice that the title refills without a command may start up to 8 ms late: a click at worst). Use when: testing; try 1. Not measured.",
+      "kind": "choice",
+      "name": "VICTORY_XMA_IDLE",
+      "default": "",
+      "values": [
+        {
+          "value": "",
+          "label": "Off (default)"
+        },
+        {
+          "value": "1",
+          "label": "1: sleep when no voice is enabled"
+        },
+        {
+          "value": "2",
+          "label": "2: also 8 ms when no voice needs filling"
+        }
+      ],
+      "presets": {
+        "low": "",
+        "medium": "",
+        "high": ""
+      },
+      "effect": "cpu",
+      "risk": "safe",
+      "level": "advanced",
+      "requires": "",
+      "shader_cache": false
+    }
+  ]
 }

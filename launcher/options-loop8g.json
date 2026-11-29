@@ -1,110 +1,111 @@
 {
- "version": 1,
- "note": "Options of loop 8g (docs/notes-loop8g.md): black ground, water and clothes: gray instead of black for textures not there, a per-frame count of null or stand-in texture views, and a wake-up of slots that wait long for memory. Same schema as options-loop6.json. Defaults off. The launcher must load this file. All need the rebuilt freak-play.exe (loop 8g code). None changes the shader cache.",
- "options": [
-  {
-   "id": "gray_null",
-   "tab": "performance",
-   "group": "advanced",
-   "suggested_group": "advanced",
-   "hardware": "any",
-   "label": "Textures not there yet: mid-gray instead of black",
-   "help": "What it does: a texture slot whose texture is not made yet, was streamed out, or whose view the host refused is shown as a null view, which reads zeros (black, alpha 0). With 1 a null view of a 2D texture or 2D array is made as the 1x1 mid-gray texture the host already uses as a stand-in (unordered views, buffers and other dimensions are unchanged). Gain: black roads, sand, water or clothes while their texture is missing should turn gray, and the log counter shows how often that happens. Risk: low-medium: a decal or particle sheet that read alpha 0 (invisible) now reads alpha 0.5 and may show as a gray patch; it hides, not fixes, a missing texture. Needs the rebuilt freak-play.exe (loop 8g code). Not measured.",
-   "kind": "toggle",
-   "name": "VICTORY_GRAY_NULL",
-   "default": "",
-   "values": [
+  "version": 1,
+  "note": "Options of loop 8g (docs/notes-loop8g.md): black ground, water and clothes: gray instead of black for textures not there, a per-frame count of null or stand-in texture views, and a wake-up of slots that wait long for memory. Same schema as options-loop6.json. Defaults off. The launcher must load this file. All need the rebuilt freak-play.exe (loop 8g code). None changes the shader cache.",
+  "options": [
     {
-     "value": "",
-     "label": "Off (default)"
+      "id": "gray_null",
+      "tab": "performance",
+      "group": "advanced",
+      "suggested_group": "advanced",
+      "hardware": "any",
+      "label": "Textures not there yet: mid-gray instead of black",
+      "help": "What it does: a texture slot whose texture is not made yet, was streamed out, or whose view the host refused is shown as a null view, which reads zeros (black, alpha 0). With 1 a null view of a 2D texture or 2D array is made as the 1x1 mid-gray texture the host already uses as a stand-in (unordered views, buffers and other dimensions are unchanged). Gain: black roads, sand, water or clothes while their texture is missing should turn gray, and the log counter shows how often that happens. Risk: low-medium: a decal or particle sheet that read alpha 0 (invisible) now reads alpha 0.5 and may show as a gray patch; it hides, not fixes, a missing texture. Needs the rebuilt freak-play.exe (loop 8g code). Not measured.",
+      "kind": "toggle",
+      "name": "VICTORY_GRAY_NULL",
+      "default": "",
+      "values": [
+        {
+          "value": "",
+          "label": "Off (default)"
+        },
+        {
+          "value": "1",
+          "label": "On"
+        }
+      ],
+      "presets": {
+        "low": "",
+        "medium": "",
+        "high": ""
+      },
+      "effect": "quality",
+      "risk": "needs-test",
+      "level": "advanced",
+      "requires": "",
+      "shader_cache": false
     },
     {
-     "value": "1",
-     "label": "On"
+      "id": "placeholder_log",
+      "tab": "performance",
+      "group": "advanced",
+      "suggested_group": "advanced",
+      "hardware": "any",
+      "label": "Log null / stand-in texture views per frame",
+      "help": "What it does: counts, per frame, the null or stand-in texture descriptors the host makes and why (no host copy yet, view refused by the host, placed view at address 0 or not mirrored, memory streamed out, a draw's table entry that could not be made, gray stand-ins) and logs one line labelled 'PLACEHOLDER TEXTURES' on target victory_gpu::loop2 with the frame line. These are descriptors made, not draws. Gain: tells which cause makes the black surfaces; no change to the picture. Risk: none (relaxed counters). Needs the rebuilt freak-play.exe (loop 8g code). Not measured.",
+      "kind": "toggle",
+      "name": "VICTORY_PLACEHOLDER_LOG",
+      "default": "",
+      "values": [
+        {
+          "value": "",
+          "label": "Off (default)"
+        },
+        {
+          "value": "1",
+          "label": "On"
+        }
+      ],
+      "presets": {
+        "low": "",
+        "medium": "",
+        "high": "",
+        "very_low": "1"
+      },
+      "effect": "fps",
+      "risk": "safe",
+      "level": "advanced",
+      "requires": "",
+      "shader_cache": false
+    },
+    {
+      "id": "wake_waiting",
+      "tab": "performance",
+      "group": "advanced",
+      "suggested_group": "advanced",
+      "hardware": "any",
+      "label": "Wake texture slots that wait long for memory",
+      "help": "What it does: a slot of the texture queue whose memory was not mapped for several looks in a row is looked at again after 1, 2, 4 ... up to 256 frames (30-50 s at 5-9 fps). With a value every that many ms (1 = 2000) up to 2048 such slots are made due again at the next pass, with a short wait again, so a lost wake-up costs that long instead of minutes. Gain: black ground that was in memory long before it was looked at should appear sooner; each look reads the page state of the slot's memory (cost not measured). Risk: low. Combine with VICTORY_TEXTURE_LOOK_MS and VICTORY_PARTIAL_GROW. Needs the rebuilt freak-play.exe (loop 8g code). Not measured.",
+      "kind": "choice",
+      "name": "VICTORY_WAKE_WAITING",
+      "default": "",
+      "values": [
+        {
+          "value": "",
+          "label": "Off (default)"
+        },
+        {
+          "value": "1",
+          "label": "1: every 2 s"
+        },
+        {
+          "value": "500",
+          "label": "Every 0.5 s"
+        },
+        {
+          "value": "5000",
+          "label": "Every 5 s"
+        }
+      ],
+      "presets": {
+        "low": "",
+        "medium": "",
+        "high": ""
+      },
+      "effect": "quality",
+      "risk": "needs-test",
+      "level": "advanced",
+      "requires": "",
+      "shader_cache": false
     }
-   ],
-   "presets": {
-    "low": "",
-    "medium": "",
-    "high": ""
-   },
-   "effect": "quality",
-   "risk": "needs-test",
-   "level": "advanced",
-   "requires": "",
-   "shader_cache": false
-  },
-  {
-   "id": "placeholder_log",
-   "tab": "performance",
-   "group": "advanced",
-   "suggested_group": "advanced",
-   "hardware": "any",
-   "label": "Log null / stand-in texture views per frame",
-   "help": "What it does: counts, per frame, the null or stand-in texture descriptors the host makes and why (no host copy yet, view refused by the host, placed view at address 0 or not mirrored, memory streamed out, a draw's table entry that could not be made, gray stand-ins) and logs one line labelled 'PLACEHOLDER TEXTURES' on target victory_gpu::loop2 with the frame line. These are descriptors made, not draws. Gain: tells which cause makes the black surfaces; no change to the picture. Risk: none (relaxed counters). Needs the rebuilt freak-play.exe (loop 8g code). Not measured.",
-   "kind": "toggle",
-   "name": "VICTORY_PLACEHOLDER_LOG",
-   "default": "",
-   "values": [
-    {
-     "value": "",
-     "label": "Off (default)"
-    },
-    {
-     "value": "1",
-     "label": "On"
-    }
-   ],
-   "presets": {
-    "low": "",
-    "medium": "",
-    "high": ""
-   },
-   "effect": "fps",
-   "risk": "safe",
-   "level": "advanced",
-   "requires": "",
-   "shader_cache": false
-  },
-  {
-   "id": "wake_waiting",
-   "tab": "performance",
-   "group": "advanced",
-   "suggested_group": "advanced",
-   "hardware": "any",
-   "label": "Wake texture slots that wait long for memory",
-   "help": "What it does: a slot of the texture queue whose memory was not mapped for several looks in a row is looked at again after 1, 2, 4 ... up to 256 frames (30-50 s at 5-9 fps). With a value every that many ms (1 = 2000) up to 2048 such slots are made due again at the next pass, with a short wait again, so a lost wake-up costs that long instead of minutes. Gain: black ground that was in memory long before it was looked at should appear sooner; each look reads the page state of the slot's memory (cost not measured). Risk: low. Combine with VICTORY_TEXTURE_LOOK_MS and VICTORY_PARTIAL_GROW. Needs the rebuilt freak-play.exe (loop 8g code). Not measured.",
-   "kind": "choice",
-   "name": "VICTORY_WAKE_WAITING",
-   "default": "",
-   "values": [
-    {
-     "value": "",
-     "label": "Off (default)"
-    },
-    {
-     "value": "1",
-     "label": "1: every 2 s"
-    },
-    {
-     "value": "500",
-     "label": "Every 0.5 s"
-    },
-    {
-     "value": "5000",
-     "label": "Every 5 s"
-    }
-   ],
-   "presets": {
-    "low": "",
-    "medium": "",
-    "high": ""
-   },
-   "effect": "quality",
-   "risk": "needs-test",
-   "level": "advanced",
-   "requires": "",
-   "shader_cache": false
-  }
- ]
+  ]
 }

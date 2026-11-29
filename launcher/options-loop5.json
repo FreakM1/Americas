@@ -1,169 +1,170 @@
 {
- "version": 1,
- "note": "Options of the fifth loop (docs-loop5.md). Same schema as options-loop4.json. Defaults off. The launcher must load this file (Freak-Launcher.ps1 is not edited here). All need a rebuilt freak-play.exe (the code is not in bin\\ yet). None changes the shader cache.",
- "options": [
-  {
-   "id": "settle_who",
-   "tab": "performance",
-   "group": "advanced",
-   "suggested_group": "advanced",
-   "hardware": "any",
-   "label": "Show what the title read that made the thread wait (F3)",
-   "help": "What it does: when the F3 detail page's top settle is TITLE READ, that line shows the milliseconds per frame by what read title memory that flights' shaders write: BUF a title buffer copy, FIL a fill of upload memory, TEX a texture or movie plane, PLC a copy done at its place, CRD a host copy of what a copy done on the card wrote. Gain: none; it tells which of them to attack. Risk: none (one timer per blocked submission). Needs the rebuilt freak-play.exe (loop 5 code).",
-   "kind": "toggle",
-   "name": "VICTORY_SETTLE_WHO",
-   "default": "",
-   "values": [
+  "version": 1,
+  "note": "Options of the fifth loop (docs-loop5.md). Same schema as options-loop4.json. Defaults off. The launcher must load this file (Freak-Launcher.ps1 is not edited here). All need a rebuilt freak-play.exe (the code is not in bin\\ yet). None changes the shader cache.",
+  "options": [
     {
-     "value": "",
-     "label": "Off (default)"
+      "id": "settle_who",
+      "tab": "performance",
+      "group": "advanced",
+      "suggested_group": "advanced",
+      "hardware": "any",
+      "label": "Show what the title read that made the thread wait (F3)",
+      "help": "What it does: when the F3 detail page's top settle is TITLE READ, that line shows the milliseconds per frame by what read title memory that flights' shaders write: BUF a title buffer copy, FIL a fill of upload memory, TEX a texture or movie plane, PLC a copy done at its place, CRD a host copy of what a copy done on the card wrote. Gain: none; it tells which of them to attack. Risk: none (one timer per blocked submission). Needs the rebuilt freak-play.exe (loop 5 code).",
+      "kind": "toggle",
+      "name": "VICTORY_SETTLE_WHO",
+      "default": "",
+      "values": [
+        {
+          "value": "",
+          "label": "Off (default)"
+        },
+        {
+          "value": "1",
+          "label": "On"
+        }
+      ],
+      "presets": {
+        "low": "",
+        "medium": "",
+        "high": "",
+        "very_low": "1"
+      },
+      "effect": "stability",
+      "risk": "safe",
+      "level": "advanced",
+      "requires": "",
+      "shader_cache": false
     },
     {
-     "value": "1",
-     "label": "On"
-    }
-   ],
-   "presets": {
-    "low": "",
-    "medium": "",
-    "high": ""
-   },
-   "effect": "stability",
-   "risk": "safe",
-   "level": "advanced",
-   "requires": "",
-   "shader_cache": false
-  },
-  {
-   "id": "land_early",
-   "tab": "performance",
-   "group": "advanced",
-   "suggested_group": "advanced",
-   "hardware": "any",
-   "label": "Let the waiting thread go when the card's writes are in title memory",
-   "help": "What it does: with the relay, a submission that waits to read what flights wrote (TITLE READ, 'title memory changed') is told when their shaders' writes are in title memory, not when the whole landing is over (texture read-backs, bottom-of-pipe writes, fence signals). Gain: up to the length of that tail from the WAIT CARD of the F3 page; not measured. Risk: medium (a submission prepares beside the end of a landing; texture read-back ranges stay declared). If the image shows stale water/boat floating or flicker, turn it off. Needs the rebuilt freak-play.exe (loop 5 code); VICTORY_RELAY=2 must be on.",
-   "kind": "toggle",
-   "name": "VICTORY_LAND_EARLY",
-   "default": "",
-   "values": [
-    {
-     "value": "",
-     "label": "Off (default)"
+      "id": "land_early",
+      "tab": "performance",
+      "group": "advanced",
+      "suggested_group": "advanced",
+      "hardware": "any",
+      "label": "Let the waiting thread go when the card's writes are in title memory",
+      "help": "What it does: with the relay, a submission that waits to read what flights wrote (TITLE READ, 'title memory changed') is told when their shaders' writes are in title memory, not when the whole landing is over (texture read-backs, bottom-of-pipe writes, fence signals). Gain: up to the length of that tail from the WAIT CARD of the F3 page; not measured. Risk: medium (a submission prepares beside the end of a landing; texture read-back ranges stay declared). If the image shows stale water/boat floating or flicker, turn it off. Needs the rebuilt freak-play.exe (loop 5 code); VICTORY_RELAY=2 must be on.",
+      "kind": "toggle",
+      "name": "VICTORY_LAND_EARLY",
+      "default": "",
+      "values": [
+        {
+          "value": "",
+          "label": "Off (default)"
+        },
+        {
+          "value": "1",
+          "label": "On"
+        }
+      ],
+      "presets": {
+        "very_low": "1",
+        "low": "",
+        "medium": "",
+        "high": ""
+      },
+      "effect": "fps",
+      "risk": "experimental",
+      "level": "advanced",
+      "requires": "",
+      "shader_cache": false
     },
     {
-     "value": "1",
-     "label": "On"
-    }
-   ],
-   "presets": {
-    "very_low": "1",
-    "low": "",
-    "medium": "",
-    "high": ""
-   },
-   "effect": "fps",
-   "risk": "experimental",
-   "level": "advanced",
-   "requires": "",
-   "shader_cache": false
-  },
-  {
-   "id": "read_heap_first",
-   "tab": "performance",
-   "group": "advanced",
-   "suggested_group": "advanced",
-   "hardware": "any",
-   "label": "Ask for the heaps' records before waiting for flights",
-   "help": "What it does: the round that syncs the descriptor heaps' records a submission needs starts before the submission waits for the flights it reads from, so it runs beside the wait. Gain: up to HEAP SYNC of the F3 page (6 ms in the pier) when TITLE READ is the top settle; not measured. Risk: low. Needs the rebuilt freak-play.exe (loop 5 code).",
-   "kind": "toggle",
-   "name": "VICTORY_READ_HEAP_FIRST",
-   "default": "",
-   "values": [
-    {
-     "value": "",
-     "label": "Off (default)"
+      "id": "read_heap_first",
+      "tab": "performance",
+      "group": "advanced",
+      "suggested_group": "advanced",
+      "hardware": "any",
+      "label": "Ask for the heaps' records before waiting for flights",
+      "help": "What it does: the round that syncs the descriptor heaps' records a submission needs starts before the submission waits for the flights it reads from, so it runs beside the wait. Gain: up to HEAP SYNC of the F3 page (6 ms in the pier) when TITLE READ is the top settle; not measured. Risk: low. Needs the rebuilt freak-play.exe (loop 5 code).",
+      "kind": "toggle",
+      "name": "VICTORY_READ_HEAP_FIRST",
+      "default": "",
+      "values": [
+        {
+          "value": "",
+          "label": "Off (default)"
+        },
+        {
+          "value": "1",
+          "label": "On"
+        }
+      ],
+      "presets": {
+        "very_low": "1",
+        "low": "",
+        "medium": "",
+        "high": ""
+      },
+      "effect": "cpu",
+      "risk": "experimental",
+      "level": "advanced",
+      "requires": "",
+      "shader_cache": false
     },
     {
-     "value": "1",
-     "label": "On"
-    }
-   ],
-   "presets": {
-    "very_low": "1",
-    "low": "",
-    "medium": "",
-    "high": ""
-   },
-   "effect": "cpu",
-   "risk": "experimental",
-   "level": "advanced",
-   "requires": "",
-   "shader_cache": false
-  },
-  {
-   "id": "texback_async",
-   "tab": "performance",
-   "group": "advanced",
-   "suggested_group": "advanced",
-   "hardware": "any",
-   "label": "Write texture read-backs (water maps) from a thread of their own",
-   "help": "What it does: the thread that lands flights no longer waits for the write watch, tiles and stores the water maps' texels (VICTORY_TEXTURE_BACK kinds); a thread of its own does, newest copy per allocation. Gain: part of BACK of the F3 page where water maps land (the author measured 124-416 ms in frames that load the world; not measured here). Risk: medium (the title may read the frame before; if boats sink or jitter, turn it off). Needs the rebuilt freak-play.exe (loop 5 code).",
-   "kind": "toggle",
-   "name": "VICTORY_TEXBACK_ASYNC",
-   "default": "",
-   "values": [
-    {
-     "value": "",
-     "label": "Off (default)"
+      "id": "texback_async",
+      "tab": "performance",
+      "group": "advanced",
+      "suggested_group": "advanced",
+      "hardware": "any",
+      "label": "Write texture read-backs (water maps) from a thread of their own",
+      "help": "What it does: the thread that lands flights no longer waits for the write watch, tiles and stores the water maps' texels (VICTORY_TEXTURE_BACK kinds); a thread of its own does, newest copy per allocation. Gain: part of BACK of the F3 page where water maps land (the author measured 124-416 ms in frames that load the world; not measured here). Risk: medium (the title may read the frame before; if boats sink or jitter, turn it off). Needs the rebuilt freak-play.exe (loop 5 code).",
+      "kind": "toggle",
+      "name": "VICTORY_TEXBACK_ASYNC",
+      "default": "",
+      "values": [
+        {
+          "value": "",
+          "label": "Off (default)"
+        },
+        {
+          "value": "1",
+          "label": "On"
+        }
+      ],
+      "presets": {
+        "very_low": "1",
+        "low": "",
+        "medium": "",
+        "high": ""
+      },
+      "effect": "cpu",
+      "risk": "experimental",
+      "level": "advanced",
+      "requires": "",
+      "shader_cache": false
     },
     {
-     "value": "1",
-     "label": "On"
+      "id": "watch_shaders",
+      "tab": "performance",
+      "group": "advanced",
+      "suggested_group": "advanced",
+      "hardware": "any",
+      "label": "Show dispatches of the FSR 4 passes in the F3 page",
+      "help": "What it does: the last line of the F3 detail page (the switches line) shows, per frame, the dispatches of the four FSR 4 passes (8cbd7f5b, 8b437ab6, 47d8c225, 528278df; 15-18 ms each on this card when they run). With the title's own upscaler on (VICTORY_OWN_UPSCALER=1) all four must read 0.0. Also takes VICTORY_WATCH_SHADERS=<hash>,<hash> (16 hex digits, up to four). Gain: none; diagnostic. Risk: none. Needs the rebuilt freak-play.exe (loop 5 code). The drop-by-reason line (VICTORY_DROP_WHY) takes the place first.",
+      "kind": "toggle",
+      "name": "VICTORY_WATCH_SHADERS",
+      "default": "",
+      "values": [
+        {
+          "value": "",
+          "label": "Off (default)"
+        },
+        {
+          "value": "1",
+          "label": "On"
+        }
+      ],
+      "presets": {
+        "low": "",
+        "medium": "",
+        "high": ""
+      },
+      "effect": "stability",
+      "risk": "safe",
+      "level": "advanced",
+      "requires": "",
+      "shader_cache": false
     }
-   ],
-   "presets": {
-    "very_low": "1",
-    "low": "",
-    "medium": "",
-    "high": ""
-   },
-   "effect": "cpu",
-   "risk": "experimental",
-   "level": "advanced",
-   "requires": "",
-   "shader_cache": false
-  },
-  {
-   "id": "watch_shaders",
-   "tab": "performance",
-   "group": "advanced",
-   "suggested_group": "advanced",
-   "hardware": "any",
-   "label": "Show dispatches of the FSR 4 passes in the F3 page",
-   "help": "What it does: the last line of the F3 detail page (the switches line) shows, per frame, the dispatches of the four FSR 4 passes (8cbd7f5b, 8b437ab6, 47d8c225, 528278df; 15-18 ms each on this card when they run). With the title's own upscaler on (VICTORY_OWN_UPSCALER=1) all four must read 0.0. Also takes VICTORY_WATCH_SHADERS=<hash>,<hash> (16 hex digits, up to four). Gain: none; diagnostic. Risk: none. Needs the rebuilt freak-play.exe (loop 5 code). The drop-by-reason line (VICTORY_DROP_WHY) takes the place first.",
-   "kind": "toggle",
-   "name": "VICTORY_WATCH_SHADERS",
-   "default": "",
-   "values": [
-    {
-     "value": "",
-     "label": "Off (default)"
-    },
-    {
-     "value": "1",
-     "label": "On"
-    }
-   ],
-   "presets": {
-    "low": "",
-    "medium": "",
-    "high": ""
-   },
-   "effect": "stability",
-   "risk": "safe",
-   "level": "advanced",
-   "requires": "",
-   "shader_cache": false
-  }
- ]
+  ]
 }
