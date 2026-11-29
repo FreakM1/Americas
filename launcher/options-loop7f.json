@@ -27,7 +27,7 @@
         "low": "",
         "medium": "",
         "high": "",
-        "very_low": "1"
+        "very_low": ""
       },
       "effect": "cpu",
       "risk": "needs-test",

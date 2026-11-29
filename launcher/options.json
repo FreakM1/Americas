@@ -897,7 +897,7 @@
         "low": "1",
         "medium": "",
         "high": "",
-        "very_low": "1"
+        "very_low": ""
       },
       "effect": "cpu",
       "risk": "experimental",
