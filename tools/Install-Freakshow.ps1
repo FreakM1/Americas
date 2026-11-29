@@ -104,6 +104,7 @@ $sh.TargetPath = $target
 $sh.WorkingDirectory = Split-Path -Parent $target
 $sh.Description = 'GTA 6 (Freakshow)'
 if ($ico) { $sh.IconLocation = "$ico,0" }
+else { $sh.IconLocation = (Join-Path $game 'game_scarlett_master.exe') + ",0" }   # the game's own icon, read from YOUR game exe (nothing is copied)
 $sh.Save()
 Say "Shortcut created: $lnk"
 Say 'Done. Open "GTA 6" from the desktop. The start screen appears first; the shaders are prepared before the game starts.'
