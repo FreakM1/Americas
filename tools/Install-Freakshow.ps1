@@ -33,6 +33,18 @@ if (-not (Test-Path -LiteralPath (Join-Path $game 'game_scarlett_master.exe'))) 
     Write-Host 'Freakshow does not include any game file: you need your own complete copy of the game.'
     exit 2
 }
+# files of the base download (from the torrent list); report anything missing so the person knows what to fix
+$BaseFiles = @('Update.alignmentchunk','resources.pri','MicrosoftGame.Config','appxmanifest.xml','microsoft_gameconfig.bin','appdata0.rpf',
+    'amd_fidelityfx_loader_xbox.dll','amd_fidelityfx_upscaler_xbox.dll','msvcp140_codecvt_ids.dll','msvcp140_1.dll','msvcp140_2.dll','msvcp140_atomic_wait.dll','msvcp140.dll',
+    'vcruntime140_1.dll','vcruntime140.dll','vcomp140.dll','vccorlib140.dll','concrt140.dll','XCurl.dll','Bink2Scarlett.dll','XboxBvhBuilder.dll','libHttpClient.GDK.dll',
+    'Catalog000.bin','script.rpf','common.rpf','textures.rpf','gameos.xvd','shaders.rpf','data.rpf','anim.rpf','packs.rpf','navmeshes.rpf','movies.rpf','audio.rpf','levels.rpf')
+$missing = @($BaseFiles | Where-Object { -not (Test-Path -LiteralPath (Join-Path $game $_)) })
+foreach ($d in 'pack','data') { if (-not (Test-Path -LiteralPath (Join-Path $game $d))) { $missing += "$d\" } }
+if ($missing.Count -gt 0) {
+    Write-Host 'WARNING: these files/folders of the game were not found next to this folder:'
+    $missing | ForEach-Object { Write-Host "  - $_" }
+    Write-Host 'The shortcut is still created, but the game will not start until your game folder is complete.'
+}
 if (-not (Test-Path -LiteralPath (Join-Path $root 'Play-Freak.cmd'))) { Write-Host 'ERROR: Play-Freak.cmd is missing from this folder.'; exit 2 }
 if (-not (Test-Path -LiteralPath (Join-Path $root 'bin\freak-play.exe'))) {
     Write-Host 'NOTE: bin\freak-play.exe is not here yet. Build it first (tools\Build-Native.cmd) or copy it into bin\. The shortcut is still created.'
