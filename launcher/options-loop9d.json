@@ -1,0 +1,70 @@
+{
+ "version": 1,
+ "note": "Options of loop 9d (docs/notes-loop9d.md): cheaper descriptor tables. Same schema as options-loop6.json. Defaults off. The launcher must load this file. Both need the rebuilt freak-play.exe (loop 9d code). None changes the shader cache.",
+ "options": [
+  {
+   "id": "copy_batch",
+   "tab": "performance",
+   "group": "cpu",
+   "suggested_group": "cpu",
+   "hardware": "any",
+   "label": "Descriptor tables: one batched copy call per table",
+   "help": "What it does: a fresh table's entries that a list made before are copied one descriptor per D3D12 call (90,000 to 100,000 a frame in the open world, two for a raw twin). This holds the copies of one table and sends them with one CopyDescriptors call (ranges of one descriptor), at the end of the table or at 256. Same copies, same slots. Gain: fewer driver calls in the tables phase (3.5 s a frame over all threads); not measured, likely modest. Risk: low. Logs a TABLE BATCH line per frame. Needs the rebuilt freak-play.exe (loop 9d code). Not measured.",
+   "kind": "toggle",
+   "name": "VICTORY_COPY_BATCH",
+   "default": "",
+   "values": [
+    {
+     "value": "",
+     "label": "Off (default)"
+    },
+    {
+     "value": "1",
+     "label": "On"
+    }
+   ],
+   "presets": {
+    "low": "",
+    "medium": "",
+    "high": ""
+   },
+   "effect": "fps",
+   "risk": "experimental",
+   "level": "advanced",
+   "requires": "",
+   "shader_cache": false
+  },
+  {
+   "id": "retire_batch",
+   "tab": "performance",
+   "group": "cpu",
+   "suggested_group": "cpu",
+   "hardware": "any",
+   "label": "Descriptor tables: retire released resources under one lock per table",
+   "help": "What it does: every table slot remade lets go of the resource it showed (20,000+ a frame from 4 threads); each one takes the shared retired-queue lock. This collects them while a table is made and pushes them under one lock, each with the submission number it had when the slot let go (nothing is dropped earlier than before). Gain: the lock taken once per table instead of per entry; not measured. Risk: low. Combine with VICTORY_RETIRED_SHARDS. Needs the rebuilt freak-play.exe (loop 9d code). Not measured.",
+   "kind": "toggle",
+   "name": "VICTORY_RETIRE_BATCH",
+   "default": "",
+   "values": [
+    {
+     "value": "",
+     "label": "Off (default)"
+    },
+    {
+     "value": "1",
+     "label": "On"
+    }
+   ],
+   "presets": {
+    "low": "",
+    "medium": "",
+    "high": ""
+   },
+   "effect": "fps",
+   "risk": "experimental",
+   "level": "advanced",
+   "requires": "",
+   "shader_cache": false
+  }
+ ]
+}

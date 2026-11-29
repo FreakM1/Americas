@@ -504,6 +504,37 @@ pub(crate) fn retire_resource(object: ID3D12Resource) {
     retired().push_back((started, Retired::Resource(object)));
 }
 
+/// [`retire_resource`], but inside `State::tables` with `VICTORY_RETIRE_BATCH` (loop 9d) the
+/// push to the shared queue waits for [`flush_retired_batch`]: one lock for the table's
+/// retirements. The submission number is read now, as before.
+pub(crate) fn retire_resource_batched(object: ID3D12Resource) {
+    if !crate::loop9d::retire_batch_on() {
+        return retire_resource(object);
+    }
+    let queued = crate::queue::queued();
+    let started = STARTED.load(Ordering::Acquire) + queued;
+    if bury_lag() == 0 && started <= FINISHED.load(Ordering::Acquire) {
+        RETIREMENTS[0].fetch_add(1, Ordering::Relaxed);
+        drop(object);
+        return;
+    }
+    RETIREMENTS[1].fetch_add(1, Ordering::Relaxed);
+    if !crate::loop9d::push_retired(started, &object) {
+        retired().push_back((started, Retired::Resource(object)));
+    }
+    // (`push_retired` cloned it: this reference is given back, the clone waits.)
+}
+
+/// Pushes what [`retire_resource_batched`] held, under one lock.
+pub(crate) fn flush_retired_batch() {
+    let held = crate::loop9d::take_retired();
+    if held.is_empty() {
+        return;
+    }
+    let mut queue = retired();
+    queue.extend(held.into_iter().map(|(at, object)| (at, Retired::Resource(object))));
+}
+
 /// How many submissions later than it could (the last one that may use it
 /// has finished) an object let go is dropped, and a host list that has run
 /// is reset, about two frames: the device losses of the night of 2026-11-25

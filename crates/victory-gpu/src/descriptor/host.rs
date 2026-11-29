@@ -13,6 +13,25 @@ use windows::Win32::Graphics::Dxgi::Common::*;
 use super::{VIEW_TAG, View, view_at};
 use crate::host::host;
 
+/// Sends the descriptor copies this thread held (`VICTORY_COPY_BATCH`, loop 9d) in one
+/// `CopyDescriptors` call: ranges of one descriptor each, all CBV/SRV/UAV.
+pub(crate) fn flush_listed_copies() {
+    let Some((to, from)) = crate::loop9d::take_copies() else { return };
+    let Some(host) = host() else { return };
+    // SAFETY: slots of our heap and of this thread's heap, as the single copies were.
+    unsafe {
+        host.device.CopyDescriptors(
+            to.len() as u32,
+            to.as_ptr(),
+            None,
+            from.len() as u32,
+            from.as_ptr(),
+            None,
+            D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV,
+        )
+    };
+}
+
 /// `VICTORY_RAW_VIEW_CLAMP` (on; `=0`: the requested range as it is): raw
 /// buffer views stay inside their buffer. From VIctory-NVIDIA aec85ef (by
 /// lichenlang89, fxceless/victory-fork 1266), adapted without its counters.
@@ -3292,6 +3311,13 @@ impl HostHeap {
             written.store(crate::host::coarse_ms() as u32, std::sync::atomic::Ordering::Relaxed);
         }
         let Some(host) = host() else { return };
+        // (`VICTORY_COPY_BATCH`, loop 9d: held and sent with the rest of the table.)
+        if let Some(full) = crate::loop9d::push_copy(self.cpu(to), from) {
+            if full {
+                flush_listed_copies();
+            }
+            return;
+        }
         // SAFETY: a slot of our heap, and one of this thread's heap.
         unsafe { host.device.CopyDescriptorsSimple(1, self.cpu(to), from, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV) };
     }
@@ -3370,7 +3396,7 @@ impl HostHeap {
         // A running submission may still read the old resource through
         // this slot.
         if let Some(old) = old {
-            crate::host::retire_resource(old);
+            crate::host::retire_resource_batched(old);
         }
     }
 
