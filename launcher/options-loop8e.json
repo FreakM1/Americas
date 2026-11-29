@@ -1,0 +1,38 @@
+{
+ "version": 1,
+ "note": "Options of loop 8e (docs/notes-loop8e.md): per-call cost of the list translator. Same schema as options-loop6.json. Defaults off. The launcher must load this file. Needs the rebuilt freak-play.exe (loop 8e code). None changes the shader cache.",
+ "options": [
+  {
+   "id": "lean_counts",
+   "tab": "performance",
+   "group": "cpu",
+   "suggested_group": "cpu",
+   "hardware": "any",
+   "label": "Draw and dispatch counts kept per thread",
+   "help": "What it does: every draw and dispatch the game records adds 1 to a counter that all the translating threads share (used only for the frame-rate log line). With 1 each thread counts for itself and hands the sum over every 256 counts and at the end of each stream. Gain: one contended atomic addition less per draw (tens of thousands per frame); a few tenths of a millisecond at most, not measured. Risk: none for the picture; the counts in the log can be a few behind. Needs the rebuilt freak-play.exe (loop 8e code).",
+   "kind": "toggle",
+   "name": "VICTORY_LEAN_COUNTS",
+   "default": "",
+   "values": [
+    {
+     "value": "",
+     "label": "Off (default)"
+    },
+    {
+     "value": "1",
+     "label": "On"
+    }
+   ],
+   "presets": {
+    "low": "",
+    "medium": "",
+    "high": ""
+   },
+   "effect": "cpu",
+   "risk": "safe",
+   "level": "advanced",
+   "requires": "",
+   "shader_cache": false
+  }
+ ]
+}

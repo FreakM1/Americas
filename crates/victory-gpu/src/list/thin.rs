@@ -943,6 +943,7 @@ fn translate(list: This, stream: &[u64], uav: &AtomicBool, carry: &Mutex<Option<
     crate::loop6::add_calls(&kinds);
     crate::loop6::flush_local();
     crate::draw::flush_tally();
+    crate::loop8e::flush();
     if persist && let Some(mut c) = carried.take() {
         c.cache = cache;
         c.roots = roots;

@@ -399,7 +399,7 @@ pub(crate) fn twin(this: This) -> Option<std::sync::Arc<Twin>> {
     if this.is_null() {
         return None;
     }
-    hosted(this, true).and_then(|made| made.1)
+    hosted_with(this, true, |made| made.1.clone()).flatten()
 }
 
 /// The twin's texture, for the unordered access views of `this`.
@@ -1584,6 +1584,13 @@ pub(crate) fn host_waits(this: This) -> bool {
 /// `make` says so. `None` for buffers and for textures the host refuses.
 #[cfg(windows)]
 fn hosted(this: This, make: bool) -> Option<Made> {
+    hosted_with(this, make, Clone::clone)
+}
+
+/// As [`hosted`], reading what it holds through `f` under the lock instead of cloning both
+/// `Arc`s (loop 8e: `twin` is asked for every texture a draw reads and needs one of them).
+#[cfg(windows)]
+fn hosted_with<R>(this: This, make: bool, f: impl FnOnce(&Made) -> R) -> Option<R> {
     use std::sync::atomic::Ordering::Relaxed;
     let r = resource(this);
     if r.desc.dimension == BUFFER {
@@ -1699,7 +1706,7 @@ fn hosted(this: This, make: bool) -> Option<Made> {
     if r.host.used.load(Relaxed) != now {
         r.host.used.store(now, Relaxed);
     }
-    made.clone()
+    made.as_ref().map(f)
 }
 
 /// The host copy of title texture `this` if it is made, without making it
