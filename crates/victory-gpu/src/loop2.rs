@@ -55,7 +55,7 @@ pub(crate) fn thin_ops() -> bool {
 /// `default` where the variable is unset or says something else. Time-critical
 /// and idle are not offered: a thread that spins at those starves the others.
 pub(crate) fn priority_of(name: &str, default: i32) -> i32 {
-    parse_priority(std::env::var(name).ok().as_deref(), default)
+    parse_priority(std::env::var(name).ok().as_deref(), crate::loop7d::plan_default(name, default))
 }
 
 fn parse_priority(value: Option<&str>, default: i32) -> i32 {

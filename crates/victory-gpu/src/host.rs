@@ -1893,6 +1893,8 @@ impl Drop for Counted {
 struct Chunk {
     buffer: ID3D12Resource,
     data: usize,
+    /// The buffer's GPU address, asked once (a call into the driver) when the chunk is made.
+    gpu: u64,
 }
 
 // SAFETY: a D3D12 resource (free-threaded) and its persistent mapping,
@@ -1938,6 +1940,24 @@ const SPARE_KEPT: u64 = 1 << 30;
 fn scratch_pool() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| std::env::var_os("VICTORY_SCRATCH_POOL").is_none_or(|v| v != "0"))
+}
+
+/// `VICTORY_SCRATCH_FAST=1` (off by default): see [`HostList::scratch_held`].
+fn scratch_fast() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| crate::switch::on("VICTORY_SCRATCH_FAST"))
+}
+
+/// Where `len` bytes go in scratch chunks of sizes `size_of(0..)` (none past the last) when the
+/// one in use is `current` with `used` bytes gone: the first chunk from there with room (a later
+/// chunk starts empty), which is past the last if none has.
+fn room(mut current: usize, mut used: u64, len: u64, size_of: impl Fn(usize) -> Option<u64>) -> (usize, u64) {
+    while let Some(size) = size_of(current)
+        && used + len > size
+    {
+        (current, used) = (current + 1, 0);
+    }
+    (current, used)
 }
 
 /// Things of some sizes that nothing holds now, kept for whoever next asks
@@ -1988,9 +2008,12 @@ fn take_chunk(host: &Host, size: u64) -> Option<Chunk> {
     name(&buffer, || "list scratch".into());
     ALIVE[1].fetch_add(1, Ordering::Relaxed);
     ALIVE[2].fetch_add(size, Ordering::Relaxed);
+    // SAFETY: a live buffer.
+    let gpu = unsafe { buffer.GetGPUVirtualAddress() };
     Some(Chunk {
         buffer,
         data: data as usize,
+        gpu,
     })
 }
 
@@ -7321,10 +7344,32 @@ impl HostList {
     /// [`HostList::scratch`] and the buffer it lies in, for a descriptor
     /// slot to hold: the slot outlives the list's use of it.
     pub(crate) fn scratch_held(&self, len: u64) -> Option<(ID3D12Resource, u64, *mut u8)> {
+        // `VICTORY_SCRATCH_FAST=1`: while the chunk in use has room, one lock and no call into the
+        // driver for the address (the chunk kept it), and no look at the host.
+        if scratch_fast()
+            && let Some(found) = self.scratch_fit(len)
+        {
+            return Some(found);
+        }
         let (buffer, at, data) = self.scratch_at(len)?;
         // SAFETY: a live buffer.
         let gpu = unsafe { buffer.GetGPUVirtualAddress() } + at;
         Some((buffer, gpu, data))
+    }
+
+    /// [`HostList::scratch_held`] when `len` fits in the chunk in use or one already held after
+    /// it (nothing is changed when it does not: [`HostList::scratch_at`] makes the next one).
+    fn scratch_fit(&self, len: u64) -> Option<(ID3D12Resource, u64, *mut u8)> {
+        let len = len.max(1).next_multiple_of(256);
+        if len > SCRATCH_CHUNK {
+            return None;
+        }
+        let mut s = self.scratch.lock().unwrap_or_else(|e| e.into_inner());
+        let (current, at) = room(s.current, s.used, len, |i| s.chunks.get(i).map(|c| c.1));
+        let chunk = &s.chunks.get(current)?.0;
+        let found = (chunk.buffer.clone(), chunk.gpu + at, (chunk.data + at as usize) as *mut u8);
+        (s.current, s.used) = (current, at + len);
+        Some(found)
     }
 
     /// [`HostList::scratch`]: the buffer, the offset in it and the CPU
@@ -7341,9 +7386,7 @@ impl HostList {
         }
         // The chunk in use while `len` fits in what is left of it, else the
         // next one (a list's first chunk may be a small one).
-        while s.current < s.chunks.len() && s.used + len > s.chunks[s.current].1 {
-            (s.current, s.used) = (s.current + 1, 0);
-        }
+        (s.current, s.used) = room(s.current, s.used, len, |i| s.chunks.get(i).map(|c| c.1));
         if s.current == s.chunks.len() {
             let size = if scratch_pool() && s.chunks.is_empty() && len <= SCRATCH_FIRST {
                 SCRATCH_FIRST
@@ -11137,3 +11180,34 @@ mod batch {   // Batch::texture_due lives here; `mod tests` is already taken at 
     }
 }
 
+
+#[cfg(test)]
+mod loop7d_tests {
+    use super::room;
+
+    /// What `scratch_at` did before `room` (the loop it had).
+    fn old(sizes: &[u64], mut current: usize, mut used: u64, len: u64) -> (usize, u64) {
+        while current < sizes.len() && used + len > sizes[current] {
+            (current, used) = (current + 1, 0);
+        }
+        (current, used)
+    }
+
+    #[test]
+    fn room_is_what_the_old_loop_found() {
+        let sizes = [1 << 20, 4 << 20, 4 << 20];
+        for current in 0..=sizes.len() {
+            for used in [0u64, 256, 1 << 20, (4 << 20) - 256, 4 << 20] {
+                for len in [256u64, 512, 1 << 16, 1 << 20, (4 << 20) - 256, 4 << 20] {
+                    let at = |i: usize| sizes.get(i).copied();
+                    assert_eq!(room(current, used, len, at), old(&sizes, current, used, len), "{current} {used} {len}");
+                }
+            }
+        }
+        // No chunk: past the last, nothing used changed.
+        assert_eq!(room(0, 0, 256, |_| None), (0, 0));
+        // The first has room: stays; else the next, from its start.
+        assert_eq!(room(0, 256, 256, |i| [1024u64, 4096].get(i).copied()), (0, 256));
+        assert_eq!(room(0, 1024, 256, |i| [1024u64, 4096].get(i).copied()), (1, 0));
+    }
+}

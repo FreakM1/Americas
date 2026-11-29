@@ -1,0 +1,170 @@
+{
+ "version": 1,
+ "note": "Options of loop 7d (docs/notes-loop7d.md): threads, priorities and scheduling on 6 cores / 6 threads. Same schema as options-loop6.json. All default off. The launcher must load this file (Freak-Launcher.ps1 lists the options-loop*.json names; it is not edited here). All need a rebuilt freak-play.exe. None changes the shader cache. Test one at a time, same spot at the pier, and compare ms/frame, SUB and the CPU percentage.",
+ "options": [
+  {
+   "id": "submit_core",
+   "tab": "performance",
+   "group": "cpu",
+   "suggested_group": "cpu",
+   "hardware": "any",
+   "label": "Give the submitting thread a core of its own (6 equal cores)",
+   "help": "What it does: the thread that prepares and sends the frame's submissions (the one the card waits for) is told to run on the last core. 1: that core is only its ideal processor (a hint; the scheduler can still move threads) and, with the next option, our other threads get ideal processors on the other five. 2: the core is also taken from every other thread of the process (the title's too) and the submitting thread is bound to it. Gain: fewer waits for a core when the thread wakes up; the card idles about 30 ms a frame waiting for this thread; not measured. Risk: 1 low; 2 medium (the core idles whenever the thread waits for the card, so the title and translators have 5 cores; the Belobug fork measured a worse result with VICTORY_LANE_CORE on 6 cores, which on this CPU did nothing at all). Use when: testing the CPU limit; try 1 first, then 2. Not measured.",
+   "kind": "choice",
+   "name": "VICTORY_SUBMIT_CORE",
+   "default": "",
+   "values": [
+    {
+     "value": "",
+     "label": "Off (default)"
+    },
+    {
+     "value": "1",
+     "label": "1: ideal processor only (soft)"
+    },
+    {
+     "value": "2",
+     "label": "2: its own core, kept from the rest (hard)"
+    }
+   ],
+   "presets": {
+    "low": "",
+    "medium": "",
+    "high": ""
+   },
+   "effect": "cpu",
+   "risk": "needs-test",
+   "level": "advanced",
+   "requires": "",
+   "shader_cache": false
+  },
+  {
+   "id": "spread_threads",
+   "tab": "performance",
+   "group": "cpu",
+   "suggested_group": "cpu",
+   "hardware": "any",
+   "label": "Spread our worker threads over the other cores (needs the option above)",
+   "help": "What it does: with the submitting thread's core chosen, the translating threads, the relay, the late-wait thread and the other helpers that ask for a place get ideal processors in turn on the five other cores, so none of them has the submitting thread's core as its ideal one. Gain: fewer collisions on the submitting core; only a hint, the scheduler keeps the last word; not measured. Risk: low. Does nothing unless VICTORY_SUBMIT_CORE is 1 or 2. Use when: with the option above. Needs the rebuilt freak-play.exe (loop 7d code).",
+   "kind": "toggle",
+   "name": "VICTORY_SPREAD_THREADS",
+   "default": "",
+   "values": [
+    {
+     "value": "",
+     "label": "Off (default)"
+    },
+    {
+     "value": "1",
+     "label": "On"
+    }
+   ],
+   "presets": {
+    "low": "",
+    "medium": "",
+    "high": ""
+   },
+   "effect": "cpu",
+   "risk": "safe",
+   "level": "advanced",
+   "requires": "",
+   "shader_cache": false
+  },
+  {
+   "id": "thread_plan",
+   "tab": "performance",
+   "group": "cpu",
+   "suggested_group": "cpu",
+   "hardware": "any",
+   "label": "Priority plan: submitting thread highest, relay above normal, late-wait below normal",
+   "help": "What it does: sets the priorities of three of our threads in one switch: the submitting thread to highest (it was above normal), the relay that lands what the card ran to above normal (normal), the late-wait thread that resets lists to below normal (normal; nothing waits for it, 43 ms of CPU a frame). Each VICTORY_*_PRIORITY variable that is set still wins. Gain: the critical thread preempts more; the list resets give way; not measured. Risk: low-medium (a thread that resets lists late can leave the card without lists to reuse). Use when: testing priorities; compare with the three variables one by one if it helps or hurts. Needs the rebuilt freak-play.exe (loop 7d code).",
+   "kind": "toggle",
+   "name": "VICTORY_THREAD_PLAN",
+   "default": "",
+   "values": [
+    {
+     "value": "",
+     "label": "Off (default)"
+    },
+    {
+     "value": "1",
+     "label": "On"
+    }
+   ],
+   "presets": {
+    "low": "",
+    "medium": "",
+    "high": ""
+   },
+   "effect": "cpu",
+   "risk": "needs-test",
+   "level": "advanced",
+   "requires": "",
+   "shader_cache": false
+  },
+  {
+   "id": "thin_adapt",
+   "tab": "performance",
+   "group": "cpu",
+   "suggested_group": "cpu",
+   "hardware": "any",
+   "label": "Translating threads follow the CPU load (3 to VICTORY_THIN_THREADS)",
+   "help": "What it does: every half second it reads the whole system's CPU use. At 95 percent or more one translating thread less may run at once (down to 3, or VICTORY_THIN_ADAPT_MIN); below 85 percent, and with work that found no place, one more (up to VICTORY_THIN_THREADS). The threads stay; only how many translate at once changes (as VICTORY_THIN_ACTIVE, which wins if set). The log says each change. Gain: more CPU for the title and the submitting thread while the cores are all busy; not measured. Risk: low-medium (translation can lag behind the title: see 'lists finished translating ... after the title closed them'). Use when: testing; compare with VICTORY_THIN_ACTIVE=3 fixed. Needs the rebuilt freak-play.exe (loop 7d code).",
+   "kind": "toggle",
+   "name": "VICTORY_THIN_ADAPT",
+   "default": "",
+   "values": [
+    {
+     "value": "",
+     "label": "Off (default)"
+    },
+    {
+     "value": "1",
+     "label": "On"
+    }
+   ],
+   "presets": {
+    "low": "",
+    "medium": "",
+    "high": ""
+   },
+   "effect": "cpu",
+   "risk": "needs-test",
+   "level": "advanced",
+   "requires": "",
+   "shader_cache": false
+  },
+  {
+   "id": "scratch_fast",
+   "tab": "performance",
+   "group": "cpu",
+   "suggested_group": "cpu",
+   "hardware": "any",
+   "label": "Cheaper scratch memory for constant buffers (fewer driver calls)",
+   "help": "What it does: while the scratch chunk a list is using has room, the memory for each constant buffer copy (some 17,000 a frame) is taken with one lock and the chunk's saved GPU address, without a call into the driver and without looking up the host each time. What is given to the card is the same (a test checks the placement against the old loop). Gain: under 1 ms of the ~360 ms the translating threads spend a frame (guess); not measured. Risk: low. Use when: with the other CPU savers; it is small. Needs the rebuilt freak-play.exe (loop 7d code).",
+   "kind": "toggle",
+   "name": "VICTORY_SCRATCH_FAST",
+   "default": "",
+   "values": [
+    {
+     "value": "",
+     "label": "Off (default)"
+    },
+    {
+     "value": "1",
+     "label": "On"
+    }
+   ],
+   "presets": {
+    "low": "",
+    "medium": "",
+    "high": ""
+   },
+   "effect": "cpu",
+   "risk": "safe",
+   "level": "advanced",
+   "requires": "",
+   "shader_cache": false
+  }
+ ]
+}

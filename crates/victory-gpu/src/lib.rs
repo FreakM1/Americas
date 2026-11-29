@@ -58,6 +58,8 @@ mod loop2;
 #[cfg(windows)]
 mod loop6;
 #[cfg(windows)]
+mod loop7d;
+#[cfg(windows)]
 mod memtags;
 pub mod list;
 pub mod menu_settings;
