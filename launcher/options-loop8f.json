@@ -1,0 +1,110 @@
+{
+ "version": 1,
+ "note": "Options of loop 8f (docs/notes-loop8f.md): fewer, larger copies for the PREP COPY path and cheaper bookkeeping after the BACK read-backs. Same schema as options-loop6.json. Defaults off. The launcher must load this file. All need the rebuilt freak-play.exe (loop 8f code). None changes the shader cache.",
+ "options": [
+  {
+   "id": "copy_merge",
+   "tab": "performance",
+   "group": "cpu",
+   "suggested_group": "cpu",
+   "hardware": "any",
+   "label": "Join neighbouring copies of title memory into one",
+   "help": "What it does: the copies that make title-written memory visible to the GPU (and the snapshots taken before a submission) come as lists of (from, to, bytes); many follow each other in both addresses. 1 joins such neighbours into one copy, in the same order, and never joins when the joined ranges would overlap. Same bytes to the same places. Gain: fewer memcpy calls and fewer jobs for the helper threads; not measured, and how many copies are neighbours is not known (the log line 'copies merged' shows in and out). Risk: low (proven equal by a test of the rule). Needs the rebuilt freak-play.exe (loop 8f code).",
+   "kind": "toggle",
+   "name": "VICTORY_COPY_MERGE",
+   "default": "",
+   "values": [
+    {
+     "value": "",
+     "label": "Off (default)"
+    },
+    {
+     "value": "1",
+     "label": "On"
+    }
+   ],
+   "presets": {
+    "low": "",
+    "medium": "",
+    "high": ""
+   },
+   "effect": "fps",
+   "risk": "safe",
+   "level": "advanced",
+   "requires": "",
+   "shader_cache": false
+  },
+  {
+   "id": "done_sorted",
+   "tab": "performance",
+   "group": "cpu",
+   "suggested_group": "cpu",
+   "hardware": "any",
+   "label": "Clear finished GPU-write ranges by search, not by scanning",
+   "help": "What it does: after a submission, the list of ranges shaders may still write is cleared of the submission's ranges by comparing every entry with every range (thousands of ranges a frame, under a lock). 1 sorts the submission's ranges once and binary-searches; the result is the same list. Gain: less time holding the lock on the submitting thread in the BACK part; not measured. Risk: low (tested equal to the old rule). Needs the rebuilt freak-play.exe (loop 8f code).",
+   "kind": "toggle",
+   "name": "VICTORY_DONE_SORTED",
+   "default": "",
+   "values": [
+    {
+     "value": "",
+     "label": "Off (default)"
+    },
+    {
+     "value": "1",
+     "label": "On"
+    }
+   ],
+   "presets": {
+    "low": "",
+    "medium": "",
+    "high": ""
+   },
+   "effect": "fps",
+   "risk": "safe",
+   "level": "advanced",
+   "requires": "",
+   "shader_cache": false
+  },
+  {
+   "id": "copy_wide_mb",
+   "tab": "performance",
+   "group": "cpu",
+   "suggested_group": "cpu",
+   "hardware": "any",
+   "label": "Spread copies over helper threads from a smaller size",
+   "help": "What it does: a batch of copies is spread over the helper threads only above 4 MiB. A smaller size spreads smaller batches. Gain or loss depends on the memory speed and the helpers being free (loop 8d); not measured. Risk: low (same bytes copied; more thread wake-ups). Needs the rebuilt freak-play.exe (loop 8f code).",
+   "kind": "choice",
+   "name": "VICTORY_COPY_WIDE_MB",
+   "default": "",
+   "values": [
+    {
+     "value": "",
+     "label": "Off (default, 4 MiB)"
+    },
+    {
+     "value": "1",
+     "label": "1 MiB"
+    },
+    {
+     "value": "2",
+     "label": "2 MiB"
+    },
+    {
+     "value": "8",
+     "label": "8 MiB"
+    }
+   ],
+   "presets": {
+    "low": "",
+    "medium": "",
+    "high": ""
+   },
+   "effect": "fps",
+   "risk": "safe",
+   "level": "advanced",
+   "requires": "",
+   "shader_cache": false
+  }
+ ]
+}

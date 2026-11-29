@@ -65,6 +65,7 @@ mod loop8a;
 #[cfg(windows)]
 mod loop8c;
 mod loop8d;
+mod loop8f;
 #[cfg(windows)]
 mod loop8b;
 #[cfg(windows)]
