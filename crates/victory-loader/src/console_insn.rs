@@ -242,6 +242,25 @@ fn wait_patch(what: ConsoleOnly) -> Option<[u8; 3]> {
     }
 }
 
+/// The three bytes that take the place of `rdpru` (`0f 01 fd`): `rdtsc` and a nop.
+const RDTSC_PATCH: [u8; 3] = [0x0f, 0x31, 0x90];
+
+/// `VICTORY_RDPRU_INLINE=1` (off by default; loop 8c): `rdpru` (MPERF, APERF) is answered with
+/// the time-stamp counter instead of the performance counter, and the instruction is replaced
+/// in place by `rdtsc` the first time it faults with `ecx` 0 or 1, so a site that reads it in a
+/// loop stops taking an exception each time. Experimental: a site that later runs with another
+/// `ecx` reads the counter where the real instruction gave 0, and the counter's rate is the
+/// processor's, not the 10 MHz of the performance counter.
+fn rdpru_inline() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("VICTORY_RDPRU_INLINE").is_some_and(|v| v == "1"))
+}
+
+/// Whether `code` begins with exactly `rdpru`.
+fn rdpru_patch(code: &[u8]) -> bool {
+    code.get(..3) == Some(&[0x0f, 0x01, 0xfd])
+}
+
 /// Whether a `clzero` loop ([`ConsoleOnly::ClzeroLoop`]) is replaced the first time it faults
 /// by a jump to the same loop with plain stores ([`clzero_stub`]). Run cpu-5 (the dorm): 25,000
 /// exceptions a second, 2,100 a frame, at five such loops of one function of the title, for
@@ -825,10 +844,25 @@ unsafe fn emulate_one(ctx: &mut CONTEXT) -> i32 {
             ctx.EFlags = ctx.EFlags & !crate::crash::CMP_FLAGS | crate::crash::cmp_flags(ctx.Rax, end as u64);
         }
         ConsoleOnly::Rdpru => {
-            let mut v = 0i64;
-            // SAFETY: a valid out pointer.
-            unsafe { windows_sys::Win32::System::Performance::QueryPerformanceCounter(&mut v) };
-            let v = if ctx.Rcx as u32 <= 1 { v as u64 } else { 0 };
+            let known = ctx.Rcx as u32 <= 1;
+            let v = if rdpru_inline() {
+                // The time-stamp counter, as the patched `rdtsc` gives it.
+                // SAFETY: no preconditions.
+                if known { unsafe { std::arch::x86_64::_rdtsc() } } else { 0 }
+            } else {
+                let mut v = 0i64;
+                // SAFETY: a valid out pointer.
+                unsafe { windows_sys::Win32::System::Performance::QueryPerformanceCounter(&mut v) };
+                if known { v as u64 } else { 0 }
+            };
+            if len == 3 && known && rdpru_inline() && rdpru_patch(code) {
+                // SAFETY: the title's code, where the instruction just faulted; for counters 0
+                // and 1 (`ecx`, as now) `rdtsc` leaves what `rdpru` does: edx:eax, the rest
+                // of rax and rdx cleared, no flag changed, rcx kept.
+                if unsafe { patch(rip, [code[0], code[1], code[2]], RDTSC_PATCH) } {
+                    stats::waits_patched();
+                }
+            }
             ctx.Rax = v & 0xFFFF_FFFF;
             ctx.Rdx = v >> 32;
         }
@@ -883,6 +917,15 @@ unsafe fn emulate_one(ctx: &mut CONTEXT) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rdpru_is_replaced_by_rdtsc_and_a_nop_of_the_same_length() {
+        assert!(rdpru_patch(&[0x0f, 0x01, 0xfd, 0x48]));
+        assert!(!rdpru_patch(&[0x0f, 0x01, 0xfc]));
+        assert!(!rdpru_patch(&[0x0f, 0x01]));
+        assert_eq!(RDTSC_PATCH.len(), 3);
+        assert!(!rdpru_inline());
+    }
 
     #[test]
     fn wait_instructions_are_replaced_inside_sixteen_aligned_bytes() {

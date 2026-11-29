@@ -112,6 +112,8 @@ struct Last {
     /// first checks, and after the hash found a change the guard had not
     /// seen ([`hot_textures`]). 0: not checked under the guard yet.
     hot_until: u64,
+    /// Hash checks put off in a row by `VICTORY_TEXREF_BUDGET_MS` (`crate::loop8c`).
+    deferred: u8,
 }
 
 /// Frames a guarded texture is hashed at every check from its first check,
@@ -1296,6 +1298,7 @@ impl Staging {
         let started = std::time::Instant::now();
         let _texture = crate::timeline::span("a texture's refresh");
         let read = self.refresh_now();
+        crate::loop8c::texref_spent(crate::frame::current(), started.elapsed().as_micros() as u64);
         let preparing = &crate::host::PREPARING;
         preparing[2].fetch_add(started.elapsed().as_micros() as u64, Relaxed);
         preparing[3].fetch_add(read as u64, Relaxed);
@@ -1380,6 +1383,11 @@ impl Staging {
             if !exact && unwritten && !turn && !hot {
                 return 0;
             }
+            // `VICTORY_TEXREF_BUDGET_MS` (loop 8c): the frame's refreshes have used their time,
+            // the check of a texture nothing wrote to waits (a few times at most).
+            if !exact && unwritten && crate::loop8c::texref_defer(frame, &mut last.deferred) {
+                return 0;
+            }
             blind = unwritten;
         }
         // A change the guard did not see: hashed at every check for a while.
@@ -1417,7 +1425,7 @@ impl Staging {
             // arrive): a mip that streams in shows up to 30 frames late.
             let frame = crate::frame::current();
             let grown = partial_grow() && mapped_bytes(self.memory, size) > last.partial_mapped;
-            if !exact && !grown && last.partial.is_some_and(|at| frame < at + 30) {
+            if !exact && !grown && last.partial.is_some_and(|at| frame < at + crate::loop8c::partial_recheck()) {
                 return 0;
             }
             last.partial = Some(frame);

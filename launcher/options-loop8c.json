@@ -1,0 +1,198 @@
+{
+ "version": 1,
+ "note": "Options of loop 8c (docs/notes-loop8c.md): memory guard back-off, texture refresh cap, partial texture recheck, water read-back throttle, rdpru inline. Same schema as options-loop6.json. Defaults off. The launcher must load this file. All need the rebuilt freak-play.exe (loop 8c code). None changes the shader cache.",
+ "options": [
+  {
+   "id": "guard_backoff",
+   "tab": "performance",
+   "group": "cpu",
+   "suggested_group": "cpu",
+   "hardware": "any",
+   "label": "Memory guards: a block written again and again rests longer each time",
+   "help": "What it does: a block of title memory the game keeps writing is made read-only again after every copy, and each write then faults (a trip into Windows, a protection change under the guards' lock). VICTORY_GUARD_HOT leaves such a block open for a fixed time; with this the time doubles at each reopening soon after the last (10 ms, 20, 40 ... up to the number given, 1 = 200 ms). A resting block counts as written at every asking, so no write is missed. Gain: fewer faults and protection changes (the 'guards lock' time, 36-62 ms a frame in the logs). Cost: more bytes copied for those blocks (PREP COPY can rise). Risk: low for correctness, the trade of copies for faults is not known. When to use: when the log shows hundreds of blocks made read-only a frame; compare 'guards lock' and PREP COPY. Needs the rebuilt freak-play.exe (loop 8c code). Not measured.",
+   "kind": "choice",
+   "name": "VICTORY_GUARD_BACKOFF",
+   "default": "",
+   "values": [
+    {
+     "value": "",
+     "label": "Off (default)"
+    },
+    {
+     "value": "1",
+     "label": "1: up to 200 ms"
+    },
+    {
+     "value": "50",
+     "label": "50 ms"
+    },
+    {
+     "value": "500",
+     "label": "500 ms"
+    }
+   ],
+   "presets": {
+    "low": "",
+    "medium": "",
+    "high": ""
+   },
+   "effect": "cpu",
+   "risk": "experimental",
+   "level": "advanced",
+   "requires": "",
+   "shader_cache": false
+  },
+  {
+   "id": "texref_budget",
+   "tab": "performance",
+   "group": "cpu",
+   "suggested_group": "cpu",
+   "hardware": "any",
+   "label": "Cap the texture refresh work of a frame",
+   "help": "What it does: once the texture refreshes of a frame have used this many milliseconds of thread time, the periodic hash checks of guarded textures that nothing wrote to wait for the next frame (a texture is put off at most 4 times in a row, so none starves). Reads of textures that were written, partly mapped or first looked at are not put off. Gain: bounds the TEX REF spikes (up to 95 ms in the logs). Cost: a texture the guard cannot see changing (a video ring) shows up to a few frames later while the cap bites. Risk: low-medium. When to use: when TEX REF spikes; start at 20. Needs the rebuilt freak-play.exe (loop 8c code). Not measured.",
+   "kind": "choice",
+   "name": "VICTORY_TEXREF_BUDGET_MS",
+   "default": "",
+   "values": [
+    {
+     "value": "",
+     "label": "Off (default)"
+    },
+    {
+     "value": "10",
+     "label": "10 ms"
+    },
+    {
+     "value": "20",
+     "label": "20 ms"
+    },
+    {
+     "value": "40",
+     "label": "40 ms"
+    }
+   ],
+   "presets": {
+    "low": "",
+    "medium": "",
+    "high": ""
+   },
+   "effect": "cpu",
+   "risk": "experimental",
+   "level": "advanced",
+   "requires": "",
+   "shader_cache": false
+  },
+  {
+   "id": "partial_recheck",
+   "tab": "performance",
+   "group": "cpu",
+   "suggested_group": "cpu",
+   "hardware": "any",
+   "label": "Frames between reads of a partly streamed texture",
+   "help": "What it does: a texture whose pages are only partly mapped (streaming in) is read again at most every 30 frames. This sets that number. Smaller: a mip that streams in shows sooner (helps black ground and water that wait for a re-read) but costs more reads; larger: cheaper and later. Works with VICTORY_PARTIAL_GROW=1, which re-reads as soon as more is mapped. Risk: low. When to use: black ground or water textures that fill in late (try 8) or TEX REF too high (try 60). Needs the rebuilt freak-play.exe (loop 8c code). Not measured.",
+   "kind": "choice",
+   "name": "VICTORY_PARTIAL_RECHECK",
+   "default": "",
+   "values": [
+    {
+     "value": "",
+     "label": "Off (default)"
+    },
+    {
+     "value": "8",
+     "label": "8 frames"
+    },
+    {
+     "value": "15",
+     "label": "15 frames"
+    },
+    {
+     "value": "60",
+     "label": "60 frames"
+    }
+   ],
+   "presets": {
+    "low": "",
+    "medium": "",
+    "high": ""
+   },
+   "effect": "quality",
+   "risk": "safe",
+   "level": "advanced",
+   "requires": "",
+   "shader_cache": false
+  },
+  {
+   "id": "texback_min",
+   "tab": "performance",
+   "group": "cpu",
+   "suggested_group": "cpu",
+   "hardware": "any",
+   "label": "Throttle water read-backs into title memory",
+   "help": "What it does: the water height and displacement textures that shaders write are copied back into the game's memory after the list runs (BACK in the panel, 30-52 ms a frame in the logs; the whole allocation is read, tiled and written). With this a read-back of an allocation that landed less than this many ms ago is not written again; the game reads the value of the last landing (a little older). Gain: BACK time. Cost: boats and floating objects follow the waves a few tens of ms late. Risk: medium for the water physics, not tested. When to use: BACK is high and the waves look fine at 30 ms. Needs the rebuilt freak-play.exe (loop 8c code). Not measured.",
+   "kind": "choice",
+   "name": "VICTORY_TEXBACK_MIN_MS",
+   "default": "",
+   "values": [
+    {
+     "value": "",
+     "label": "Off (default)"
+    },
+    {
+     "value": "16",
+     "label": "16 ms"
+    },
+    {
+     "value": "33",
+     "label": "33 ms"
+    },
+    {
+     "value": "100",
+     "label": "100 ms"
+    }
+   ],
+   "presets": {
+    "low": "",
+    "medium": "",
+    "high": ""
+   },
+   "effect": "cpu",
+   "risk": "needs-test",
+   "level": "advanced",
+   "requires": "",
+   "shader_cache": false
+  },
+  {
+   "id": "rdpru_inline",
+   "tab": "performance",
+   "group": "cpu",
+   "suggested_group": "cpu",
+   "hardware": "any",
+   "label": "Console CPU counter read (rdpru): patch it to rdtsc",
+   "help": "What it does: the game's rdpru (an AMD-only counter read) is emulated through an exception each time. With 1 the first fault replaces the instruction in place with rdtsc and a nop (same length, same registers, no flags) when it reads counter 0 or 1, so that site never faults again; the emulation then also answers with the time-stamp counter instead of the 10 MHz performance counter. Gain: removes one exception per call at hot sites; not known how many there are (the loader log 'console CPU instructions emulated' and the rdpru count show it). Risk: medium: a site that later runs with another counter number reads a value where the real instruction gives 0, and the counter rate changes for the game. Needs the rebuilt freak-play.exe (loop 8c code). Not measured.",
+   "kind": "toggle",
+   "name": "VICTORY_RDPRU_INLINE",
+   "default": "",
+   "values": [
+    {
+     "value": "",
+     "label": "Off (default)"
+    },
+    {
+     "value": "1",
+     "label": "On"
+    }
+   ],
+   "presets": {
+    "low": "",
+    "medium": "",
+    "high": ""
+   },
+   "effect": "cpu",
+   "risk": "needs-test",
+   "level": "advanced",
+   "requires": "",
+   "shader_cache": false
+  }
+ ]
+}
