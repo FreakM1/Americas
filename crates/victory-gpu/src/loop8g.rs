@@ -83,7 +83,7 @@ pub(crate) enum C {
     Woken,
 }
 
-const NAMES: [&str; 12] = [
+pub(crate) const NAMES: [&str; 12] = [
     "null 2D views made",
     "of them gray",
     "null views of other dimensions",
@@ -104,6 +104,7 @@ pub(crate) fn count(c: C) {
     if log_on() {
         COUNT[c as usize].fetch_add(1, Relaxed);
     }
+    crate::loop9i::cause(c as usize);
 }
 
 /// For the frame-rate line (`crate::loop2::log`).
