@@ -55,7 +55,10 @@ pub(crate) fn thin_ops() -> bool {
 /// `default` where the variable is unset or says something else. Time-critical
 /// and idle are not offered: a thread that spins at those starves the others.
 pub(crate) fn priority_of(name: &str, default: i32) -> i32 {
-    parse_priority(std::env::var(name).ok().as_deref(), crate::loop7d::plan_default(name, default))
+    parse_priority(
+        std::env::var(name).ok().as_deref(),
+        crate::loop9c::plan_default(name, crate::loop7d::plan_default(name, default)),
+    )
 }
 
 fn parse_priority(value: Option<&str>, default: i32) -> i32 {
@@ -286,6 +289,7 @@ pub(crate) fn log(frames: f64, names: &[&str]) {
     crate::loop8g::log(frames);
     crate::loop9a::log(frames);
     crate::loop9b::log(frames);
+    crate::loop9c::log(frames);
     if barrier_log() {
         let taken = GROUPS.lock().unwrap_or_else(|e| e.into_inner()).take();
         if let Some((calls, map)) = taken {

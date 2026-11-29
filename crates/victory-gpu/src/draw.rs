@@ -5315,9 +5315,29 @@ fn host_signature(kind: u32, stride: u32) -> Option<ID3D12CommandSignature> {
     if let Some(signature) = crate::loop9b::signature((kind, stride)) {
         return Some(signature);
     }
+    // `VICTORY_SIG_CACHE=1`: each thread keeps the ones it was given (one made is never replaced),
+    // so the lock below is taken once per signature and thread, not at every indirect call.
+    if !crate::loop9c::sig_cache() {
+        return host_signature_shared(kind, stride);
+    }
+    thread_local! {
+        static MINE: std::cell::RefCell<Vec<((u32, u32), ID3D12CommandSignature)>> =
+            const { std::cell::RefCell::new(Vec::new()) };
+    }
+    let own = MINE.with(|m| m.borrow().iter().find(|(k, _)| *k == (kind, stride)).map(|(_, s)| s.clone()));
+    crate::loop9c::sig_cache_result(own.is_some());
+    if own.is_some() {
+        return own;
+    }
+    let made = host_signature_shared(kind, stride)?;
+    MINE.with(|m| m.borrow_mut().push(((kind, stride), made.clone())));
+    Some(made)
+}
+
+fn host_signature_shared(kind: u32, stride: u32) -> Option<ID3D12CommandSignature> {
     static MADE: std::sync::Mutex<Vec<((u32, u32), ID3D12CommandSignature)>> =
         std::sync::Mutex::new(Vec::new());
-    let mut made = MADE.lock().unwrap_or_else(|e| e.into_inner());
+    let mut made = crate::loop9c::lock(crate::loop9c::Lock::Signature, &MADE);
     if let Some((_, s)) = made.iter().find(|(k, _)| *k == (kind, stride)) {
         crate::loop9b::remember_signature((kind, stride), s);
         return Some(s.clone());

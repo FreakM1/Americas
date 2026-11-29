@@ -73,6 +73,13 @@ pub(crate) fn pool_size(pool: Pool, asked: Option<usize>, default: usize) -> usi
 /// `VICTORY_THIN_THREADS`, or the auto size, or 8.
 pub(crate) fn thin_threads() -> usize {
     let asked = std::env::var("VICTORY_THIN_THREADS").ok().and_then(|v| v.trim().parse().ok());
+    // `VICTORY_PLAN9C=2`: half of the logical processors, unless the variable above is set.
+    #[cfg(windows)]
+    if asked.is_none()
+        && let Some(n) = crate::loop9c::plan_threads()
+    {
+        return n;
+    }
     pool_size(Pool::Thin, asked, 8).clamp(1, 32)
 }
 

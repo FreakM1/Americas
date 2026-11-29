@@ -178,7 +178,7 @@ fn with_state_on(
     let started = (!lean_record()).then(std::time::Instant::now);
     // SAFETY: the title passes one of our lists.
     let state = unsafe { &(*this.cast::<List>()).state };
-    f(list, &mut state.lock().unwrap_or_else(|e| e.into_inner()));
+    f(list, &mut crate::loop9c::lock(crate::loop9c::Lock::ListState, state));
     #[cfg(feature = "diagnostics")]
     if let Some(started) = started {
         crate::copystat::recorded(started);
