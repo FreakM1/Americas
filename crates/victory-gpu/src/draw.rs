@@ -4450,6 +4450,7 @@ impl State {
         plan: &TablePlan,
         compute: bool,
     ) -> Few<(u8, u32), 16> {
+        crate::loop9d::begin();
         let mut fresh = [0u64; 4];
         // (`VICTORY_THIN_PROFILE`, loop 7b: what the tables made, see `loop6::TABLE_COUNTS`.)
         let mut stats = [0u32; crate::loop6::TABLE_COUNTS];
@@ -4728,6 +4729,10 @@ impl State {
             crate::loop9b::stop(crate::loop9b::Part::TableEntries, entries_at);
             made.push((slot, first * 32));
         }
+        // (Loop 9d: what the table held is sent, in one call and under one lock.)
+        crate::descriptor::host::flush_listed_copies();
+        crate::host::flush_retired_batch();
+        crate::loop9d::end();
         if stats != [0; crate::loop6::TABLE_COUNTS] && crate::loop6::profile() {
             crate::loop6::tables_seen(&stats);
         }
