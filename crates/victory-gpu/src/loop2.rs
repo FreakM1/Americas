@@ -86,11 +86,15 @@ pub(crate) const OPS: usize = 64;
 /// Since the last line: by kind of list call, calls and nanoseconds.
 static OP: [[AtomicU64; 2]; OPS] = [const { [const { AtomicU64::new(0) }; 2] }; OPS];
 
-/// The kind `op` took `ns` nanoseconds to translate.
-pub(crate) fn op_done(op: u64, ns: u64) {
-    if let Some(slot) = OP.get(op as usize) {
-        slot[0].fetch_add(1, Relaxed);
-        slot[1].fetch_add(ns, Relaxed);
+/// A stream's own counts by kind (`[calls, nanoseconds]`), added to the shared ones at its end
+/// (loop 7b: the shared atomics were added to twice at every call, by all the translating
+/// threads, which made the time that `VICTORY_THIN_OPS=1` measures larger than the real one).
+pub(crate) fn ops_done(local: &[[u64; 2]; OPS]) {
+    for (slot, [n, ns]) in OP.iter().zip(local) {
+        if *n != 0 {
+            slot[0].fetch_add(*n, Relaxed);
+            slot[1].fetch_add(*ns, Relaxed);
+        }
     }
 }
 
@@ -211,7 +215,7 @@ pub(crate) fn note_groups(count: u32, groups: *const u8) {
     }
 }
 
-/// The names of the list calls, by the numbers [`op_done`] is given
+/// The names of the list calls, by the numbers [`ops_done`] is given
 /// (`thin::NAMES`).
 pub(crate) fn log(frames: f64, names: &[&str]) {
     let frames = frames.max(1e-9);

@@ -1,0 +1,38 @@
+{
+ "version": 1,
+ "note": "Options of loop 7b (docs/notes-loop7b.md). Same schema as options-loop6.json. Default off. The launcher must load this file (Freak-Launcher.ps1 lists the options-loop*.json names; it is not edited here). Needs a rebuilt freak-play.exe. Does not change the shader cache.",
+ "options": [
+  {
+   "id": "lean_draw",
+   "tab": "performance",
+   "group": "cpu",
+   "suggested_group": "cpu",
+   "hardware": "any",
+   "label": "Lean draw path (own counters, fewer reference counts and interface queries)",
+   "help": "What it does: draw, dispatch and drop counters are kept per thread and added up every 64 counts and at the end of each stream; a root view or root SRV/UAV slot the list already made is brought up to date through the reference the slot holds (no copy of the reference taken and given back, which is a shared atomic on the title's big buffers); the depth-bounds and mesh-dispatch interfaces of a host list are asked for once per list and thread, not at every call. What is given to the card is the same. Gain: a few ms of the ~360 ms the translating threads spend per frame (guess 1-3 percent of CPU, mostly less contention between the 4 threads); not measured. Risk: low (frame-rate line counts may lag by up to 63 per thread). Use it when testing CPU savers; compare the 'list calls translated ... in X ms' line with it off and on, same spot. Needs the rebuilt freak-play.exe (loop 7b code).",
+   "kind": "toggle",
+   "name": "VICTORY_LEAN_DRAW",
+   "default": "",
+   "values": [
+    {
+     "value": "",
+     "label": "Off (default)"
+    },
+    {
+     "value": "1",
+     "label": "On"
+    }
+   ],
+   "presets": {
+    "low": "",
+    "medium": "",
+    "high": ""
+   },
+   "effect": "cpu",
+   "risk": "needs-test",
+   "level": "advanced",
+   "requires": "",
+   "shader_cache": false
+  }
+ ]
+}

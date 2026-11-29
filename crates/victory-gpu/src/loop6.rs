@@ -14,7 +14,17 @@
 //! - `VICTORY_THIN_ACTIVE=<n>` (unset: no limit, as before): at most `n` of
 //!   the translating threads run a stream at the same time, however many were
 //!   started (`VICTORY_THIN_THREADS`).
+//!
+//! Loop 7b (`docs/notes-loop7b.md`):
+//! - the profile's counters are the thread's own and are added to the shared ones when a
+//!   stream ends (`flush_local`): before, every phase of every draw added to two atomics all
+//!   the translating threads share, which cost more than the clock reads and made the
+//!   measured time larger than the real one;
+//! - with the profile on, the draws that came with nothing set since the one before them
+//!   ([`draw_seen`]) and what the tables made ([`tables_seen`]) are counted and logged;
+//! - `VICTORY_LEAN_DRAW=1` ([`lean`], off by default): see `crate::draw`.
 
+use std::cell::Cell;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering::*};
 use std::sync::OnceLock;
 use std::time::Instant;
@@ -29,6 +39,15 @@ pub(crate) fn root_dedup() -> bool {
 pub(crate) fn profile() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| crate::switch::on("VICTORY_THIN_PROFILE"))
+}
+
+/// `VICTORY_LEAN_DRAW=1` (off by default): the draw path's small savings that leave what the
+/// card is given as it was (see `crate::draw`: the counters of draws are the thread's own, a
+/// root view's copy is not taken and given back at every draw, the interfaces a list is asked
+/// for are asked once).
+pub(crate) fn lean() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| crate::switch::on("VICTORY_LEAN_DRAW"))
 }
 
 /// Since the last line: root-argument calls seen (of the kinds
@@ -68,6 +87,78 @@ static PHASE: [[AtomicU64; 2]; 8] = [const { [const { AtomicU64::new(0) }; 2] };
 /// Constant buffers copied for tables: count, bytes, and how many of 256 bytes
 /// or less, 257 to 1024, 1025 to 4096, more.
 static CBV: [AtomicU64; 6] = [const { AtomicU64::new(0) }; 6];
+/// Of the draws and dispatches that were bound: how many, and how many came with nothing set
+/// since the one before (see [`draw_seen`]).
+static DRAWS: [AtomicU64; 2] = [const { AtomicU64::new(0) }; 2];
+/// What the tables made (see [`tables_seen`]).
+static TABLES: [AtomicU64; TABLE_COUNTS] = [const { AtomicU64::new(0) }; TABLE_COUNTS];
+
+/// The counters of [`TABLES`], in order: 0 tables made afresh, 1 the entries made in them, 2 of
+/// those the ones a shader names (a used resource or an index it computes), 3 the entries a list
+/// had made before (a descriptor copied), 4 tables the list had made before, 5 constant buffers
+/// copied for the tables, 6 of the tables made before the ones left without a look at their
+/// entries.
+pub(crate) const TABLE_COUNTS: usize = 7;
+
+/// A thread's counts of the profile, added to the shared ones every [`LOCAL_EVERY`] events and
+/// when a stream ends ([`flush_local`]): an atomic that all the translating threads add to at
+/// every phase of every draw is a cache line they fight for.
+struct Local {
+    phase: [[Cell<u64>; 2]; 8],
+    cbv: [Cell<u64>; 6],
+    draws: [Cell<u64>; 2],
+    tables: [Cell<u64>; TABLE_COUNTS],
+    events: Cell<u32>,
+}
+
+const LOCAL_EVERY: u32 = 8192;
+
+thread_local! {
+    static LOCAL: Local = const {
+        Local {
+            phase: [const { [const { Cell::new(0) }; 2] }; 8],
+            cbv: [const { Cell::new(0) }; 6],
+            draws: [const { Cell::new(0) }; 2],
+            tables: [const { Cell::new(0) }; TABLE_COUNTS],
+            events: Cell::new(0),
+        }
+    };
+}
+
+impl Local {
+    fn event(&self) {
+        let n = self.events.get() + 1;
+        self.events.set(n);
+        if n >= LOCAL_EVERY {
+            self.flush();
+        }
+    }
+
+    fn flush(&self) {
+        fn drain<const N: usize>(from: &[Cell<u64>; N], to: &[AtomicU64; N]) {
+            for (from, to) in from.iter().zip(to) {
+                let n = from.replace(0);
+                if n != 0 {
+                    to.fetch_add(n, Relaxed);
+                }
+            }
+        }
+        for (from, to) in self.phase.iter().zip(&PHASE) {
+            drain(from, to);
+        }
+        drain(&self.cbv, &CBV);
+        drain(&self.draws, &DRAWS);
+        drain(&self.tables, &TABLES);
+        self.events.set(0);
+    }
+}
+
+/// Adds this thread's counts of the profile to the shared ones (a stream ended).
+pub(crate) fn flush_local() {
+    if profile() {
+        let _ = LOCAL.try_with(Local::flush);
+    }
+}
 
 /// A phase being timed; it ends when this is dropped.
 #[must_use]
@@ -83,9 +174,13 @@ impl Drop for Span {
     #[inline]
     fn drop(&mut self) {
         if let Some((phase, began)) = self.0.take() {
-            let slot = &PHASE[phase as usize];
-            slot[0].fetch_add(1, Relaxed);
-            slot[1].fetch_add(began.elapsed().as_nanos() as u64, Relaxed);
+            let ns = began.elapsed().as_nanos() as u64;
+            let _ = LOCAL.try_with(|l| {
+                let slot = &l.phase[phase as usize];
+                slot[0].set(slot[0].get() + 1);
+                slot[1].set(slot[1].get() + ns);
+                l.event();
+            });
         }
     }
 }
@@ -96,9 +191,36 @@ pub(crate) fn cbv_copied(size: u32) {
     if !profile() {
         return;
     }
-    CBV[0].fetch_add(1, Relaxed);
-    CBV[1].fetch_add(u64::from(size), Relaxed);
-    CBV[2 + bucket(size)].fetch_add(1, Relaxed);
+    let _ = LOCAL.try_with(|l| {
+        let add = |c: &Cell<u64>, n: u64| c.set(c.get() + n);
+        add(&l.cbv[0], 1);
+        add(&l.cbv[1], u64::from(size));
+        add(&l.cbv[2 + bucket(size)], 1);
+        l.event();
+    });
+}
+
+/// A draw or dispatch is about to be bound: `identical` if nothing the bind goes by was set
+/// since the one before it was bound and nothing in the list changed (the draws a skip of the
+/// bind could be about; see `docs/notes-loop7b.md`).
+#[inline]
+pub(crate) fn draw_seen(identical: bool) {
+    let _ = LOCAL.try_with(|l| {
+        l.draws[0].set(l.draws[0].get() + 1);
+        l.draws[1].set(l.draws[1].get() + u64::from(identical));
+        l.event();
+    });
+}
+
+/// A table group was gone through: `counts` as [`TABLE_COUNTS`] says, to be added.
+#[inline]
+pub(crate) fn tables_seen(counts: &[u32; TABLE_COUNTS]) {
+    let _ = LOCAL.try_with(|l| {
+        for (c, &n) in l.tables.iter().zip(counts) {
+            c.set(c.get() + u64::from(n));
+        }
+        l.event();
+    });
 }
 
 fn bucket(size: u32) -> usize {
@@ -191,6 +313,28 @@ pub(crate) fn log(frames: f64, names: &[&str]) {
         if !rows.is_empty() {
             tracing::info!("draw path per frame and phase, all threads, nested (bind holds early textures, tables with the constant buffers, root views) (VICTORY_THIN_PROFILE): {}", rows.join("; "));
         }
+        let [draws, identical] = [0, 1].map(|i| DRAWS[i].swap(0, Relaxed) as f64);
+        if draws > 0.0 {
+            tracing::info!(
+                "draws and dispatches bound per frame (VICTORY_THIN_PROFILE, loop 7b): {:.0}, of them {:.0} with nothing set since the one bound before and nothing changed in the list ({:.1} %)",
+                draws / frames,
+                identical / frames,
+                identical * 100.0 / draws,
+            );
+        }
+        let t = TABLES.each_ref().map(|c| c.swap(0, Relaxed) as f64);
+        if t[0] + t[4] > 0.0 {
+            tracing::info!(
+                "tables per frame (VICTORY_THIN_PROFILE, loop 7b): {:.0} made afresh with {:.0} entries ({:.0} named by a shader, {:.0} copied from a view the list had made, {:.0} constant buffers); {:.0} made before in the list, {:.0} of them left without a look at their entries",
+                t[0] / frames,
+                t[1] / frames,
+                t[2] / frames,
+                t[3] / frames,
+                t[5] / frames,
+                t[4] / frames,
+                t[6] / frames,
+            );
+        }
         let [n, bytes, a, b, c, d] = [0, 1, 2, 3, 4, 5].map(|i| CBV[i].swap(0, Relaxed) as f64);
         if n > 0.0 {
             tracing::info!(
@@ -259,6 +403,25 @@ mod tests {
     #[test]
     fn constant_buffer_sizes_fall_in_their_buckets() {
         assert_eq!([0, 256, 257, 1024, 1025, 4096, 4097, u32::MAX].map(bucket), [0, 0, 1, 1, 2, 2, 3, 3]);
+    }
+
+    #[test]
+    fn a_threads_counts_are_added_up_when_it_flushes() {
+        let before = [DRAWS[0].load(Relaxed), DRAWS[1].load(Relaxed), TABLES[1].load(Relaxed), PHASE[3][0].load(Relaxed)];
+        LOCAL.with(|l| {
+            l.draws[0].set(5);
+            l.draws[1].set(2);
+            l.tables[1].set(7);
+            l.phase[3][0].set(4);
+            l.flush();
+            // Handed over once.
+            l.flush();
+            assert_eq!(l.events.get(), 0);
+        });
+        assert_eq!(DRAWS[0].load(Relaxed) - before[0], 5);
+        assert_eq!(DRAWS[1].load(Relaxed) - before[1], 2);
+        assert_eq!(TABLES[1].load(Relaxed) - before[2], 7);
+        assert_eq!(PHASE[3][0].load(Relaxed) - before[3], 4);
     }
 
     #[test]
