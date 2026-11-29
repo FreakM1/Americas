@@ -533,6 +533,15 @@ fn record_clamp_as(
         ),
     ];
     let skip = usize::from(!waits);
+    // `VICTORY_CLAMP_LEAN=1`: the move of `dst` out of unordered access orders its writes; the
+    // budget is read by the next clamp (after its own wait) and by the copy out of it at the end
+    // of the list (after its own move): the wait after the pass is left out, as the batched
+    // pass's is.
+    let lean = crate::loop7g::clamp_lean();
+    if lean {
+        crate::loop7g::lean_clamp();
+    }
+    let skip_second = usize::from(!waits || lean);
     unsafe {
         // Earlier shader writes (the title's argument and count passes) first.
         l.ResourceBarrier(&first[skip..]);
@@ -546,7 +555,7 @@ fn record_clamp_as(
             l.SetComputeRootUnorderedAccessView(4, budget);
             l.Dispatch(records.div_ceil(64), 1, 1);
         }
-        l.ResourceBarrier(&second[skip..]);
+        l.ResourceBarrier(&second[skip_second..]);
     }
     true
 }

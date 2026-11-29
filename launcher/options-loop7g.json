@@ -1,0 +1,74 @@
+{
+ "version": 1,
+ "note": "Options of loop 7g (docs/notes-loop7g.md): fewer GPU waits for shader writes in the title's resource barriers and in the indirect-argument clamp. Same schema as options-loop6.json. Defaults off. The launcher must load this file. All need the rebuilt freak-play.exe (loop 7g code). None changes the shader cache.",
+ "options": [
+  {
+   "id": "barrier_fuse",
+   "tab": "performance",
+   "group": "cpu",
+   "suggested_group": "cpu",
+   "hardware": "any",
+   "label": "Merge repeated GPU waits inside one barrier call",
+   "help": "What it does: one resource-barrier call of the game can carry several 'wait for earlier shader writes' entries (one per buffer or texture, plus one for all). 1 drops the ones another entry of the same call already covers (a wait on everything covers a wait on one resource, equal entries become one); the GPU waits for exactly what it waited for before. 2 also turns several waits on different resources into one wait on everything (it waits for at least as much, possibly longer). Gain: fewer barrier entries for the driver to process per call; not measured, and the share of calls with more than one wait is not known (the log line 'title barrier calls per frame' shows entries made and given). Risk: 1 low (same ordering, proven on a model of states); 2 low-medium (a longer wait can cost GPU time). When to use: after VICTORY_UAV_DEDUP, to see if the log line shows fewer entries and the frame time moves. Needs the rebuilt freak-play.exe (loop 7g code).",
+   "kind": "choice",
+   "name": "VICTORY_BARRIER_FUSE",
+   "default": "",
+   "values": [
+    {
+     "value": "",
+     "label": "Off (default)"
+    },
+    {
+     "value": "1",
+     "label": "1: only covered waits"
+    },
+    {
+     "value": "2",
+     "label": "2: one wait on everything"
+    }
+   ],
+   "presets": {
+    "low": "",
+    "medium": "",
+    "high": ""
+   },
+   "effect": "fps",
+   "risk": "safe",
+   "level": "advanced",
+   "requires": "",
+   "shader_cache": false
+  },
+  {
+   "id": "clamp_lean",
+   "tab": "performance",
+   "group": "cpu",
+   "suggested_group": "cpu",
+   "hardware": "any",
+   "label": "Single indirect clamp: skip its second GPU wait",
+   "help": "What it does: the pass that bounds the arguments of an indirect draw or dispatch ends with a 'wait for every earlier shader write' and a move of the scratch buffer to the 'indirect arguments' state. The move already orders the pass's writes to that buffer, and the other buffer it writes (the list's budget) is only read by the next clamp, which waits first, and by the copy at the end of the list, which moves it first. With 1 the extra wait is left out (the batched clamp, the one the game uses, already does this; only clamps of one execution, like those with a count buffer, change). Gain: one GPU drain less per such clamp; probably small because most clamps are batched; not measured. Risk: low (reasoned from the rules of resource states, not tested on the card). When to use: scenes with many indirect draws that have a count buffer, together with the others of this group. Needs the rebuilt freak-play.exe (loop 7g code).",
+   "kind": "toggle",
+   "name": "VICTORY_CLAMP_LEAN",
+   "default": "",
+   "values": [
+    {
+     "value": "",
+     "label": "Off (default)"
+    },
+    {
+     "value": "1",
+     "label": "On"
+    }
+   ],
+   "presets": {
+    "low": "",
+    "medium": "",
+    "high": ""
+   },
+   "effect": "fps",
+   "risk": "experimental",
+   "level": "advanced",
+   "requires": "",
+   "shader_cache": false
+  }
+ ]
+}

@@ -836,6 +836,12 @@ extern "system" fn barrier(this: This, count: u32, barriers: *const Barrier) -> 
             #[cfg(feature = "diagnostics")]
             crate::copystat::add(crate::copystat::C::WaitsForBuffers, 1);
         }
+        let fuse = crate::loop7g::barrier_fuse();
+        if fuse != 0 {
+            let before = host.len();
+            fuse_waits(&mut host, fuse);
+            crate::loop7g::fused(before, host.len());
+        }
         if !host.is_empty() {
             use windows::Win32::Graphics::Direct3D12::D3D12_RESOURCE_BARRIER;
             const _: () = assert!(size_of::<Barrier>() == size_of::<D3D12_RESOURCE_BARRIER>());
@@ -852,6 +858,44 @@ extern "system" fn barrier(this: This, count: u32, barriers: *const Barrier) -> 
         }
     }
     0
+}
+
+/// Leaves out of one `ResourceBarrier` call the waits for shader writes (kind 2) that another
+/// of the call makes unneeded (`VICTORY_BARRIER_FUSE`, `crate::loop7g`). The entries are in one
+/// call, so they take effect together: the order within it means nothing, and what is kept is
+/// put where the first wait was.
+///
+/// - 1: a wait on every resource (no resource named) covers every wait on one; two waits on the
+///   same resource are one. Nothing waits for less than before.
+/// - 2: two waits or more become one on every resource: it waits for what each did and more.
+///
+/// Transitions and aliasing barriers are not touched.
+fn fuse_waits(host: &mut Vec<Barrier>, level: u8) {
+    if host.iter().filter(|b| b.kind == 2).count() < 2 {
+        return;
+    }
+    let all = level >= 2 || host.iter().any(|b| b.kind == 2 && b.first.is_null());
+    let mut seen: Vec<(usize, u32)> = Vec::new();
+    let mut first = true;
+    host.retain_mut(|b| {
+        if b.kind != 2 {
+            return true;
+        }
+        if all {
+            // The first becomes the wait on every resource; the others go.
+            let keep = std::mem::replace(&mut first, false);
+            if keep {
+                b.first = std::ptr::null();
+            }
+            return keep;
+        }
+        let key = (b.first as usize, b.flags);
+        if seen.contains(&key) {
+            return false;
+        }
+        seen.push(key);
+        true
+    });
 }
 
 /// Moves a title texture's host copy to `state` in the list, if needed.
@@ -2499,5 +2543,115 @@ mod tests {
         for object in [buffer, list, allocator] {
             assert_eq!(release(object), 0);
         }
+    }
+}
+
+#[cfg(test)]
+mod fuse_tests {
+    use super::*;
+    use std::collections::{BTreeMap, BTreeSet};
+
+    fn wait(resource: usize) -> Barrier {
+        Barrier { kind: 2, flags: 0, first: resource as This, second: 0, last: 0 }
+    }
+
+    fn move_to(resource: usize, from: u64, to: u64) -> Barrier {
+        Barrier { kind: 0, flags: 0, first: resource as This, second: 0xffff_ffff | (from << 32), last: to }
+    }
+
+    type World = (BTreeSet<usize>, BTreeMap<usize, u64>, bool);
+
+    /// What a call does to a card that has `dirty` resources with unwaited shader writes and
+    /// resources in states: the dirty ones left, the states, and whether the call was legal.
+    fn run(call: &[Barrier], dirty: &BTreeSet<usize>, states: &BTreeMap<usize, u64>) -> World {
+        let (mut dirty, mut states, mut legal) = (dirty.clone(), states.clone(), true);
+        for b in call {
+            let r = b.first as usize;
+            match b.kind {
+                2 if r == 0 => dirty.clear(),
+                2 => {
+                    dirty.remove(&r);
+                }
+                0 => {
+                    legal &= states.get(&r) == Some(&(b.second >> 32));
+                    states.insert(r, b.last);
+                    // A move of a resource out of a state finishes its writes.
+                    dirty.remove(&r);
+                }
+                _ => {}
+            }
+        }
+        (dirty, states, legal)
+    }
+
+    struct Random(u64);
+    impl Random {
+        fn next(&mut self, n: u64) -> u64 {
+            self.0 = self.0.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            (self.0 >> 33) % n
+        }
+    }
+
+    #[test]
+    fn fused_calls_wait_for_as_much_and_move_the_same() {
+        let mut rng = Random(7);
+        for _ in 0..4000 {
+            let mut call = Vec::new();
+            let mut states: BTreeMap<usize, u64> = BTreeMap::new();
+            for r in 1..=5usize {
+                states.insert(r, 1 + rng.next(3));
+            }
+            let mut moved = BTreeSet::new();
+            for _ in 0..rng.next(8) {
+                let r = 1 + rng.next(5) as usize;
+                if rng.next(3) == 0 && moved.insert(r) {
+                    call.push(move_to(r, states[&r], 4));
+                } else {
+                    call.push(wait(if rng.next(5) == 0 { 0 } else { r }));
+                }
+            }
+            let dirty: BTreeSet<usize> = (1..=5).filter(|_| rng.next(2) == 0).collect();
+            let original = run(&call, &dirty, &states);
+            assert!(original.2);
+            for level in [1u8, 2] {
+                let mut fused = call.clone();
+                fuse_waits(&mut fused, level);
+                assert!(fused.len() <= call.len());
+                assert_eq!(fused.iter().filter(|b| b.kind == 0).count(), call.iter().filter(|b| b.kind == 0).count());
+                let got = run(&fused, &dirty, &states);
+                assert!(got.2);
+                assert_eq!(got.1, original.1, "states");
+                // Nothing is left unwaited that the original waited for.
+                assert!(got.0.is_subset(&original.0), "level {level}");
+                if level == 1 {
+                    assert_eq!(got.0, original.0, "level 1 waits for exactly the same");
+                }
+                if level == 2 {
+                    assert!(fused.iter().filter(|b| b.kind == 2).count() <= 1);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn calls_with_one_wait_or_none_stay_as_they_are() {
+        let mut one = vec![move_to(1, 1, 2), wait(3), move_to(2, 1, 2)];
+        let keep: Vec<_> = one.iter().map(|b| (b.kind, b.first as usize)).collect();
+        fuse_waits(&mut one, 2);
+        assert_eq!(one.iter().map(|b| (b.kind, b.first as usize)).collect::<Vec<_>>(), keep);
+    }
+
+    #[test]
+    fn a_wait_on_everything_covers_the_ones_on_a_resource() {
+        let mut call = vec![wait(1), move_to(2, 1, 2), wait(0), wait(3), wait(1)];
+        fuse_waits(&mut call, 1);
+        let waits: Vec<_> = call.iter().filter(|b| b.kind == 2).map(|b| b.first as usize).collect();
+        assert_eq!(waits, vec![0]);
+        let mut call = vec![wait(1), wait(3), wait(1)];
+        fuse_waits(&mut call, 1);
+        assert_eq!(call.len(), 2);
+        fuse_waits(&mut call, 2);
+        assert_eq!(call.len(), 1);
+        assert!(call[0].first.is_null());
     }
 }
