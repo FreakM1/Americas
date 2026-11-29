@@ -3049,6 +3049,7 @@ impl State {
             host.texture_slots_bake_written(frame);
         }
         host.texture_slots_short(frame);
+        host.texture_slots_wake(frame);
         // The slots of textures whose first level with memory (levels on
         // demand), or whose host copy for one with more levels, changed since
         // the last pass are made again from it; those whose new view's upload
