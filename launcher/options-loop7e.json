@@ -19,7 +19,7 @@
    ],
    "presets": {"low": "", "medium": "", "high": ""},
    "effect": "quality",
-   "risk": "low",
+   "risk": "safe",
    "level": "advanced",
    "requires": "",
    "shader_cache": false
@@ -41,7 +41,7 @@
    ],
    "presets": {"low": "", "medium": "", "high": ""},
    "effect": "quality",
-   "risk": "medium",
+   "risk": "needs-test",
    "level": "advanced",
    "requires": "",
    "shader_cache": false
