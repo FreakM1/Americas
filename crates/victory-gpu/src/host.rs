@@ -9160,6 +9160,12 @@ struct Presenter {
     /// present in the air, and the submission it last flew as (it is used
     /// again once that one has finished).
     ahead: Vec<(HostList, u64)>,
+    /// `VICTORY_SWAP_LATENCY`: the swap chain's waitable object (a handle as a number; 0: none).
+    latency_wait: usize,
+    /// The flags the chain was made with (`crate::loop9g::swap_flags`), kept for `ResizeBuffers`.
+    flags: u32,
+    /// `VICTORY_SWAP_TEARING` and the system allows it: presents carry `DXGI_PRESENT_ALLOW_TEARING`.
+    tearing: bool,
     hwnd: HWND,
     meter: Meter,
     composer: Option<crate::compose::Composer>,
@@ -9555,7 +9561,7 @@ impl Host {
             // SAFETY: no back buffer is held; every submission was waited for.
             let resized = unsafe {
                 p.swap_chain
-                    .ResizeBuffers(BUFFERS, width, height, format, DXGI_SWAP_CHAIN_FLAG(0))
+                    .ResizeBuffers(BUFFERS, width, height, format, DXGI_SWAP_CHAIN_FLAG(p.flags as i32))
             };
             match resized {
                 Ok(()) => {
@@ -9589,6 +9595,13 @@ impl Host {
             }
         }
         let state = D3D12_RESOURCE_STATES(state_u32 as i32);
+        // `VICTORY_SWAP_LATENCY`: a back buffer is taken once the chain has room for another frame.
+        if p.latency_wait != 0 {
+            let began = std::time::Instant::now();
+            // SAFETY: the chain's own waitable object, which lives as long as the chain.
+            let got = unsafe { WaitForSingleObject(HANDLE(p.latency_wait as *mut _), 250) };
+            crate::loop9g::swap_waited(began.elapsed(), got.0 != 0);
+        }
         // SAFETY: our swap chain, list and live source texture(s).
         unsafe {
             let index = p.swap_chain.GetCurrentBackBufferIndex();
@@ -9774,7 +9787,8 @@ impl Host {
             #[cfg(feature = "diagnostics")]
             crate::replay::record::present(texture, state);
             let mut showing = crate::timeline::span("the host's Present");
-            let _ = p.swap_chain.Present(0, DXGI_PRESENT(0));
+            crate::loop9g::host_presented();
+            let _ = p.swap_chain.Present(0, if p.tearing { DXGI_PRESENT_ALLOW_TEARING } else { DXGI_PRESENT(0) });
             showing.next("the frame meter");
             #[cfg(feature = "diagnostics")]
             {
@@ -9804,7 +9818,24 @@ impl Host {
         // SAFETY: plain object creation for our window.
         unsafe {
             let factory: IDXGIFactory2 = CreateDXGIFactory2(DXGI_CREATE_FACTORY_FLAGS(0))?;
+            // `VICTORY_SWAP_TEARING` / `VICTORY_SWAP_LATENCY` (loop 9g): off unless asked for.
+            let tearing = crate::loop9g::tearing_wanted() && {
+                let mut allowed = windows::core::BOOL(0);
+                let asked = factory.cast::<IDXGIFactory5>().and_then(|f5| {
+                    f5.CheckFeatureSupport(
+                        DXGI_FEATURE_PRESENT_ALLOW_TEARING,
+                        (&raw mut allowed).cast(),
+                        std::mem::size_of::<windows::core::BOOL>() as u32,
+                    )
+                });
+                let yes = asked.is_ok() && allowed.as_bool();
+                tracing::info!(yes, "tearing wanted (VICTORY_SWAP_TEARING=1): the system allows it");
+                yes
+            };
+            let latency = crate::loop9g::swap_latency();
+            let flags = crate::loop9g::swap_flags(latency.is_some(), tearing);
             let desc = DXGI_SWAP_CHAIN_DESC1 {
+                Flags: flags,
                 Width: width,
                 Height: height,
                 Format: format,
@@ -9820,6 +9851,17 @@ impl Host {
             let swap_chain = factory
                 .CreateSwapChainForHwnd(&self.queue, hwnd, &desc, None, None)?
                 .cast::<IDXGISwapChain3>()?;
+            let mut latency_wait = 0usize;
+            if let Some(n) = latency {
+                match swap_chain.SetMaximumFrameLatency(n) {
+                    Ok(()) => {
+                        let handle = swap_chain.GetFrameLatencyWaitableObject();
+                        latency_wait = handle.0 as usize;
+                        tracing::info!(n, "the swap chain holds at most this many frames (VICTORY_SWAP_LATENCY); the host waits on its object");
+                    }
+                    Err(e) => tracing::warn!(error = %e, "maximum frame latency not set"),
+                }
+            }
             let copy = self.new_list()?;
             copy.close();
             tracing::info!(width, height, format = format.0, "presenting to a window");
@@ -9831,6 +9873,9 @@ impl Host {
                 format,
                 copy,
                 ahead: Vec::new(),
+                latency_wait,
+                flags,
+                tearing,
                 hwnd,
                 meter: Meter::new(),
                 composer: None,

@@ -293,6 +293,8 @@ pub(crate) fn log(frames: f64, names: &[&str]) {
     crate::loop9d::log(frames);
     crate::loop9e::log(frames);
     crate::loop9f::log(frames);
+    #[cfg(windows)]
+    crate::loop9g::log(frames);
     if barrier_log() {
         let taken = GROUPS.lock().unwrap_or_else(|e| e.into_inner()).take();
         if let Some((calls, map)) = taken {

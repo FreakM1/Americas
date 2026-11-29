@@ -235,6 +235,11 @@ impl Recording {
         self.done.load(Acquire)
     }
 
+    /// Translated to its end or let go of (it will not be translated any more).
+    pub(crate) fn finished(&self) -> bool {
+        self.done() || self.abandoned.load(Acquire)
+    }
+
     /// Waits until it is translated.
     pub(crate) fn wait(&self) {
         let mut inner = held(&self.inner);
@@ -278,6 +283,7 @@ impl Recording {
                 give_back(kept);
                 STATS[2].fetch_add(1, Relaxed);
                 crate::queue::line_moved();
+                crate::loop9g::translated();
             }
         }
     }

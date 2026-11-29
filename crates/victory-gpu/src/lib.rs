@@ -75,6 +75,8 @@ mod loop9d;
 mod loop9e;
 mod loop9f;
 #[cfg(windows)]
+mod loop9g;
+#[cfg(windows)]
 mod loop8b;
 #[cfg(windows)]
 mod memtags;
