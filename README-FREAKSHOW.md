@@ -119,8 +119,7 @@ The PC icon tools in `iconicpink-blue\` (or `pc-buttons\mod\`) are **third-party
 ## Source repository notes
 - This repository contains **source code, scripts and documentation only**. It does **not** contain the game
   (`game_scarlett_master.exe`, `*.rpf`, dump metadata) or anything derived from it. You must supply your own legally obtained copy.
-- No compiled binaries are committed. Build `bin\freak-play.exe` yourself with `tools\Build-Native.cmd`
-  (Rust toolchain pinned in `rust-toolchain.toml`).
+- The only committed binary is `bin\freak-play.exe` (our own emulator build, see `docs/asset-policy.md`). To rebuild it: `tools\Build-Release.cmd` (generic) or `tools\Build-Native.cmd` (tuned for your CPU); Rust toolchain pinned in `rust-toolchain.toml`.
 - `iconicpink-blue\` and `pc-buttons\mod\` (the iconicpink-blue mod) are third-party code with unknown licence and are **not** included.
   Obtain it from its author and place the mod folder at `iconicpink-blue\` (or its `tools\` and `docs\` in `pc-buttons\mod\`)
   if you want the optional PC button icons.
