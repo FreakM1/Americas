@@ -147,6 +147,7 @@ target/
 /Simulador-Mouse-3D.html
 /tools/Simulador-Mouse-3D.html
 *.ico
+!/gta-vi-logo.ico
 *.png
 *.jpg
 *.jpeg

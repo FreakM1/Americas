@@ -31,6 +31,10 @@ const ALLOWED_NAMES: &[&str] = &[
 /// Paths explicitly exempted, with a reason. Keep this empty if at all possible.
 const EXCEPTIONS: &[(&str, &str)] = &[
     (
+        "gta-vi-logo.ico",
+        "shortcut icon used by the installer (owner's decision, 2026-11-29; docs/asset-policy.md)",
+    ),
+    (
         "bin/freak-play.exe",
         "our own emulator build (tools/Build-Release.cmd), shipped so the installer works without a Rust toolchain; it contains no game data (owner's decision, 2026-11-29; docs/asset-policy.md)",
     ),

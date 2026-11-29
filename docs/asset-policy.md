@@ -64,3 +64,7 @@ everyone re-clone.
 in/freak-play.exe is the emulator built from THIS repository by 	ools/Build-Release.cmd (personal paths removed with
 --remap-path-prefix). It is our own code, contains nothing of the game, and is committed so the installer works without a Rust
 toolchain (owner's decision, 2026-11-29). Its SHA-256 is in 	ools/release-hash.txt. Nothing else executable is accepted.
+
+## Third exception: the shortcut icon
+
+gta-vi-logo.ico is the icon the installer gives the desktop shortcut (owner's decision, 2026-11-29). It is an icon file, not game data.
