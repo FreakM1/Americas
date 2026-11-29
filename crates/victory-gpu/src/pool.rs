@@ -53,7 +53,8 @@ pub(crate) fn room(memory: Option<[u64; 4]>) {
     }
     if let Ok(mut pool) = STAGING.try_lock() {
         let staging_limit = if crate::residency::critical_commit() {
-            0
+            // 0, or one block with `VICTORY_COMMIT_ADAPT` while 768 MiB of commit are left.
+            crate::residency::critical_staging_keep()
         } else if pressure {
             1
         } else {

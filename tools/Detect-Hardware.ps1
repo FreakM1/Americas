@@ -490,6 +490,7 @@ if ($gpuClass -eq 'integrada' -or $gpuTier -eq 'fraca' -or $vramTier -eq '<=4GB'
 } else {
     $preset = 'balanced'; $presetWhy = 'Hardware intermediario: preset aprovado (balanced).'
 }
+$presetKey = @{ performance = 'low'; balanced = 'medium'; quality = 'high' }[$preset]   # options*.json presets use the ids low/medium/high (round 8)
 Add-Reason "Preset '$preset': $presetWhy"
 
 $Opts = [ordered]@{}     # id -> valor
@@ -575,7 +576,7 @@ foreach ($o in $Catalog.options) {
     if ($o.group -in $skipGroups -or $o.tab -in @('controls', 'advanced')) { continue }
     $pp = Get-FakeProp $o 'presets'
     if ($null -eq $pp) { continue }
-    $pv = Get-FakeProp $pp $preset
+    $pv = Get-FakeProp $pp $presetKey
     if ($null -eq $pv) { continue }
     Set-Opt $o.id $pv ''
 }
@@ -593,7 +594,7 @@ foreach ($ex in $ExtraOpts) {
     }
     $pp = Get-FakeProp $ex 'presets'
     $pv = $null
-    if ($pp) { $pv = Get-FakeProp $pp $preset }
+    if ($pp) { $pv = Get-FakeProp $pp $presetKey }
     if ($null -eq $pv) { $pv = Get-FakeProp $ex 'recommended' }
     if ($null -eq $pv -and (Get-FakeProp $ex 'hardware')) { $pv = Get-FakeProp $ex 'default' }
     if ($null -ne $pv -and "$pv" -ne '') { Set-Opt $ex.id $pv ("opcao extra marcada para este hardware ({0})." -f ((Get-FakeProp $ex 'hardware') | ConvertTo-Json -Compress)) }

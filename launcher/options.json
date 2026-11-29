@@ -5,55 +5,91 @@
   { "id": "graphics", "label": "GRAPHICS" },
   { "id": "performance", "label": "PERFORMANCE" },
   { "id": "system", "label": "SYSTEM" },
+  { "id": "menu", "label": "F1 MENU" },
   { "id": "tools", "label": "TOOLS" }
  ],
  "summary_chips": [
   { "option": "display_mode", "text": "{value}", "tip": "Resolution the console reports to the game (display_mode)." },
-  { "option": "render_scale", "text": "3D {label}", "labels": { "0.5": "540P", "0.667": "720P", "0.75": "810P" }, "tip": "Internal 3D resolution (render_scale)." },
+  { "option": "render_scale", "text": "3D {label}", "labels": { "0.5": "540P", "0.58": "626P", "0.667": "720P", "0.75": "810P" }, "tip": "Internal 3D resolution (render_scale)." },
   { "option": "own_upscaler", "text": "OWN UPSCALER", "hide_values": ["0", ""], "tip": "The emulator's own upscaler is on (own_upscaler)." },
   { "option": "ambient_mode", "text": "{label}", "labels": { "plana": "FLAT LIGHT", "normal": "NORMAL LIGHT", "rt": "RAY TRACING" }, "tip": "Indirect lighting (ambient_mode)." },
   { "option": "console_profile", "text": "{label}", "labels": { "series-s": "SERIES S", "series-x": "SERIES X" }, "tip": "Console profile (console_profile)." }
  ],
  "presets": [
   {
-   "id": "performance",
+   "id": "very_low",
+   "short": "VERY LOW",
+   "inherit": "low",
+   "label": "Very low",
+   "help": "The lowest internal resolution (3D scale 0.5, 960x540) with every CPU saver switched on (the basic ones of LOW plus the experimental ported patches: port descriptors, journal heaps, queued bitmap, short remap lock, pipeline catch, alias hold, placed readers, fill title) and the expensive image repairs and extras off (texture look, ambient settle, reflection estimate, early depth). Heat haze and decal defrag are left out. For a very weak PC; experimental, not measured here."
+  },
+  {
+   "id": "low",
    "short": "LOW",
-   "label": "Max FPS",
-   "help": "Lowest resolution and the experimental CPU savers switched on, for the highest frame rate."
+   "label": "Low (Max FPS)",
+   "help": "The former Max FPS: low resolution (3D scale 0.58) and the basic CPU savers on, small shader wait. Also uses the fork author's values for small-texture pooling, heap sync and the card buffer minimum (not measured here). Scale 0.58 is not tested in the game."
   },
   {
-   "id": "balanced",
+   "id": "medium",
    "short": "MEDIUM",
-   "label": "Balanced",
-   "help": "The approved setup: 720p internal, flat lighting, proven CPU options, experimental savers off."
+   "label": "Medium (Balanced)",
+   "help": "The approved setup: 720p internal, flat lighting, proven CPU options, experimental savers off. Identical to the former Balanced."
   },
   {
-   "id": "quality",
+   "id": "high",
    "short": "HIGH",
-   "label": "Quality",
-   "help": "Best image this PC can sustain: higher resolution and the texture/ambient image fixes on."
+   "label": "High (Quality)",
+   "help": "Best image this PC can sustain: higher resolution (3D scale 0.75) and the texture/ambient image fixes on. Identical to the former Quality."
   },
   {
-   "id": "ultra",
-   "short": "ULTRA",
-   "inherit": "quality",
-   "label": "Ultra",
-   "help": "Everything of Quality, plus the image repairs run more often (texture look every 1000 ms, ambient settle 500 ms). Render scale stays at 0.75: 1.0 crashed on Series S and the Series S profile is never changed."
+   "id": "very_high",
+   "short": "VERY HIGH",
+   "inherit": "high",
+   "label": "Very high (Ultra)",
+   "help": "Everything of High, plus the image repairs run more often (texture look every 1000 ms, ambient settle 500 ms). Render scale stays at 0.75: 1.0 crashed on Series S and the Series S profile is never changed. The water-light switch (VICTORY_WAVE64_LOWER) is recorded for HIGH and VERY HIGH but stays off for now."
   }
  ],
  "groups": [
   {
+   "id": "g_picture",
+   "nav": "graphics",
+   "rows": true,
+   "label": "Picture",
+   "help": "Output size and 3D resolution. Series X picture only applies with the Series X console (SYSTEM); Series S picture is the 3D resolution used by default."
+  },
+  {
+   "id": "g_dlss",
+   "nav": "graphics",
+   "rows": true,
+   "label": "DLSS and frame generation",
+   "help": "NVIDIA features, not implemented in the emulator yet: the rows are greyed and nothing is written. They only use the GPU, so they do not raise FPS in a game limited by the CPU, and frame generation adds input lag."
+  },
+  {
+   "id": "g_rate",
+   "nav": "graphics",
+   "rows": true,
+   "label": "Frame rate",
+   "help": "Cap of the emulator's own frame clock."
+  },
+  {
+   "id": "g_light",
+   "nav": "graphics",
+   "rows": true,
+   "label": "Light and effects",
+   "help": "Indirect light and reflection estimates, fog, ray tracing, water light and two heavy passes. Image options: this PC is CPU-bound, so none is expected to change FPS (not measured)."
+  },
+  {
    "id": "res",
    "nav": "graphics",
-   "label": "Resolution & scale",
-   "help": "3D render scale, output size, GPU memory budget and buffers.",
+   "label": "Output & upscaler",
+   "help": "More picture options: the emulator's own upscaler, the window size and the display mode the console reports.",
    "modes": ["default", "fps", "quality"]
   },
   {
    "id": "light",
    "nav": "graphics",
-   "label": "Light & shadows",
-   "help": "Indirect lighting, ambient level, fog/air light cap and the sun fallback.",
+   "label": "Indirect lighting mode",
+   "help": "Flat / Normal / Ray tracing lighting mode, the flat light brightness and the sun fallback. The Light estimate row above decides the estimate strength.",
    "modes": ["default", "quality"],
    "mode_labels": { "quality": "Ray tracing (slow)" }
   },
@@ -74,6 +110,13 @@
    "off": "experimental"
   },
   {
+   "id": "memory",
+   "nav": "performance",
+   "label": "VRAM & buffers",
+   "help": "How the card memory is split between textures and render targets, shader wait, GPU buffer pool and descriptor slots.",
+   "modes": ["default", "fps", "quality"]
+  },
+  {
    "id": "interface",
    "nav": "system",
    "label": "Interface",
@@ -88,13 +131,119 @@
    "inline": true
   },
   {
+   "id": "sys_window",
+   "nav": "system",
+   "rows": true,
+   "slot": "top",
+   "label": "Window and input",
+   "help": "Window mode, mouse, keyboard layout and the console profile. Fullscreen, mouse capture and English keyboard are not implemented yet (greyed)."
+  },
+  {
+   "id": "sys_overlay",
+   "nav": "system",
+   "rows": true,
+   "label": "On-screen readout",
+   "help": "The FPS line and the F3 stats panel."
+  },
+  {
    "id": "advanced",
    "nav": "performance",
    "label": "Diagnostics & advanced",
-   "help": "Logging, F3 panel, measurement, DRED, thread counts, relay/join/indirect steps and risky switches. Options without a group land here.",
+   "help": "Logging, measurement, DRED, thread counts, relay/join/indirect steps, risky switches and every option without a group. Everything not shown on the main rows stays reachable here and in ALL OPTIONS.",
    "modes": ["default", "fps"]
   }
  ],
+ "option_overrides": {
+  "fullscreen": {
+   "group": "sys_window",
+   "order": 10,
+   "label": "Fullscreen (no border)",
+   "available": true
+  },
+  "fullscreen_res": {
+   "group": "sys_window",
+   "order": 15,
+   "label": "Fullscreen size"
+  },
+  "mouse_capture": {
+   "group": "sys_window",
+   "order": 20,
+   "label": "Mouse capture",
+   "available": true
+  },
+  "english_keyboard": {
+   "group": "sys_window",
+   "order": 30,
+   "available": true
+  },
+  "fps_line": {
+   "group": "sys_overlay",
+   "order": 10,
+   "available": true
+  },
+  "frame_interval": {
+   "group": "g_rate",
+   "order": 10,
+   "label": "Frame rate cap",
+   "help": "What it does: the F1 menu's FRAME RATE CAP row. NONE writes VICTORY_FRAME_INTERVAL_MS=1, 120 = 8.333, 60 = 16.667, 30 (the game) = not set. The _MS clock also patches the game's own limit of 30, so it can go above 30. Above 30 only helps a PC that already runs over 30 FPS (this one runs 9-11). Applies at the next start. 0 is the old 'no limit' value, kept so nothing is lost.",
+   "available": true,
+   "values": [
+    { "value": "1", "label": "None" },
+    { "value": "8.333", "label": "120" },
+    { "value": "16.667", "label": "60" },
+    { "value": "", "label": "30 (the game)" },
+    { "value": "0", "label": "0 (old value, no limit)" }
+   ]
+  },
+  "wave64_lower": {
+   "group": "g_light",
+   "order": 55,
+   "label": "Water light (wave64, VICTORY_WAVE64_LOWER)",
+   "level": "advanced"
+  },
+  "commit_critical_mb": { "group": "memory", "order": 300 },
+  "prefetch_critical_mb": { "group": "memory", "order": 310 },
+  "prefetch_pressure_mb": { "group": "memory", "order": 320 },
+  "ambient_specular": {
+   "group": "g_light",
+   "order": 20,
+   "available": true
+  },
+  "early_depth": {
+   "group": "g_light",
+   "order": 70,
+   "available": true
+  },
+  "native_1440p": {
+   "available": false,
+   "unavailable_note": "SET BY SERIES X PICTURE: the 'Series X picture' row on GRAPHICS writes this variable (2560x1440); this separate switch is kept only so nothing is lost."
+  },
+  "render_1080p": {
+   "available": false,
+   "unavailable_note": "SET BY SERIES X PICTURE: the 'Series X picture' row on GRAPHICS writes this variable (1080p to 1440p); this separate switch is kept only so nothing is lost."
+  },
+  "leave_out": {
+   "group": "g_light",
+   "level": "basic",
+   "presets": { "very_low": "02384a60fda6f2d0,731a39171b568298", "low": "", "medium": "", "high": "", "very_high": "" },
+   "order": 60,
+   "label": "Heat haze and decal defrag",
+   "values": [
+    {
+     "value": "",
+     "label": "Run (slower, smears)"
+    },
+    {
+     "value": "02384a60fda6f2d0,731a39171b568298",
+     "label": "Left out (faster)"
+    }
+   ],
+   "help": "What it does: leaves out two shader passes: the decal defrag (hash 02384a60fda6f2d0) and the heat haze (731a39171b568298). Gain: GPU time only: the author measured 5.6-11.9 ms of the card per frame for the decal defrag; not measured here, and this PC is CPU-bound, so no FPS gain is expected. Risk: the picture loses those effects. Use when: a GPU-limited PC. Run (default) keeps the effects."
+  },
+  "vram_budget_mb": {
+   "group": "memory"
+  }
+ },
  "tabs": [
   {
    "id": "graphics",
@@ -121,36 +270,42 @@
   {
    "id": "render_scale",
    "tab": "graphics",
-   "group": "res",
-   "label": "3D resolution",
-   "help": "Internal 3D resolution; the output stays 1080p on the Series S profile. Gain: the game is CPU-bound on the test PC (6 cores busy, GPU about 44-64%), so lowering it gained little FPS (per-step gain not measured); raising it gives a sharper image for more GPU time. Risk: 1.0 is not offered because it crashed on Series S; 0.75 is not tested here. Use 0.667; 0.5 only on a weak GPU.",
+   "group": "g_picture",
+   "label": "Series S picture",
+   "help": "What it does: the 3D (internal) resolution on the Series S profile; the output stays 1080p and the emulator's own upscaler stretches it up. Gain: this game is CPU-bound here (6 cores busy, GPU about 44-64%), so a lower scale gained little FPS (per-step gain not measured); a higher one is sharper for more GPU time. Risk: 1920x1080 (scale 1.0) is not offered because it crashed on Series S, and 1113x626 is not offered either (no tested scale for it); 1440x810 is not tested here. Use 1280x720 (the game's own, approved); 960x540 only on a weak GPU. With the Series X console the 'Series X picture' row is the one that matters.",
    "kind": "choice",
    "name": "ESCALA",
    "default": "0.667",
    "values": [
     {
      "value": "0.5",
-     "label": "Low - 0.5 (540p)"
+     "label": "960x540 (fastest)"
+    },
+    {
+     "value": "0.58",
+     "label": "1113x626 (not tested here)"
     },
     {
      "value": "0.667",
-     "label": "Medium - 0.667 (720p, approved)"
+     "label": "1280x720 (the game, approved)"
     },
     {
      "value": "0.75",
-     "label": "High - 0.75 (810p, not yet tested here)"
+     "label": "1440x810 (not tested here)"
     }
    ],
    "presets": {
-    "performance": "0.5",
-    "balanced": "0.667",
-    "quality": "0.75"
+    "very_low": "0.5",
+    "low": "0.58",
+    "medium": "0.667",
+    "high": "0.75"
    },
    "effect": "quality",
    "risk": "safe",
    "level": "basic",
    "requires": "",
-   "shader_cache": false
+   "shader_cache": false,
+   "order": 20
   },
   {
    "id": "own_upscaler",
@@ -172,9 +327,9 @@
     }
    ],
    "presets": {
-    "performance": "1",
-    "balanced": "1",
-    "quality": "1"
+    "low": "1",
+    "medium": "1",
+    "high": "1"
    },
    "effect": "quality",
    "risk": "safe",
@@ -186,7 +341,9 @@
    "id": "ambient_mode",
    "tab": "graphics",
    "group": "light",
-   "modes": { "quality": "rt" },
+   "modes": {
+    "quality": "rt"
+   },
    "label": "Indirect lighting",
    "help": "Without ray tracing the game shows dark blotches in low-light areas. Flat = same light everywhere: blotches gone, flatter look, no FPS cost expected (not measured). Normal = the emulator's estimate (blotches stay). Ray tracing = correct lighting but about 40 ms more per frame and not verified stable. Changing it rebuilds the shader cache (long first start). Use Flat for playing.",
    "kind": "choice",
@@ -207,9 +364,9 @@
     }
    ],
    "presets": {
-    "performance": "plana",
-    "balanced": "plana",
-    "quality": "plana"
+    "low": "plana",
+    "medium": "plana",
+    "high": "plana"
    },
    "effect": "quality",
    "risk": "safe",
@@ -230,9 +387,9 @@
    "max": 1.0,
    "step": 0.05,
    "presets": {
-    "performance": "0.70",
-    "balanced": "0.70",
-    "quality": "0.70"
+    "low": "0.70",
+    "medium": "0.70",
+    "high": "0.70"
    },
    "effect": "quality",
    "risk": "safe",
@@ -243,20 +400,20 @@
   {
    "id": "fog_cap",
    "tab": "graphics",
-   "group": "light",
-   "label": "Fog / air light cap",
-   "help": "Caps how much light the air (fog, haze) can add. Image only: no FPS effect expected (not measured). A low cap (0.4) caused a black sun and bands in the sky; 1.5 is the safe value. No cap lets the game's full value through (not tested here) and can look overbright. Leave it at 1.5.",
+   "group": "g_light",
+   "label": "Fog cap",
+   "help": "What it does: caps how much light the air (fog, haze) can add. Gain: image only: no FPS effect expected (not measured). Risk: a low cap (0.4) caused a black sun and bands in the sky; None lets the game's full value through (not tested here) and can look overbright. Use when: leave it at 1.5.",
    "kind": "choice",
    "name": "VICTORY_AMBIENT_AIR",
    "default": "1.5",
    "values": [
     {
-     "value": "1",
-     "label": "1.0 (stronger cap)"
-    },
-    {
      "value": "1.5",
      "label": "1.5 (safe default)"
+    },
+    {
+     "value": "1",
+     "label": "1.0 (stronger cap)"
     },
     {
      "value": "2",
@@ -264,49 +421,51 @@
     },
     {
      "value": "",
-     "label": "No cap (untested)"
+     "label": "None (untested)"
     }
    ],
    "presets": {
-    "performance": "1.5",
-    "balanced": "1.5",
-    "quality": "1.5"
+    "low": "1.5",
+    "medium": "1.5",
+    "high": "1.5"
    },
    "effect": "quality",
    "risk": "safe",
    "level": "basic",
    "requires": "",
-   "shader_cache": false
+   "shader_cache": false,
+   "order": 30
   },
   {
    "id": "console_profile",
    "tab": "graphics",
-   "group": "res",
-   "label": "Console profile",
-   "help": "Which console the game thinks it runs on. Series S: 1080p output, about 5 ms per frame faster. Series X: 3840x2160 output, measured at only 3-5 FPS on this PC, so it is not for playing. Changing it rebuilds the shader cache (long first start). Use Series S unless you have a very strong PC and want to experiment.",
+   "group": "sys_window",
+   "label": "Console",
+   "help": "What it does: which console the game thinks it runs on. Series S: 1080p output, about 5 ms per frame faster. Series X: 3840x2160 output, measured at only 3-5 FPS on this PC, so it is not for playing. Gain: Series S is the faster one; Series X is only for looking at a sharper picture on a very strong PC. Risk: changing it rebuilds the shader cache (long first start). Use Series S unless you have a very strong PC and want to experiment.",
    "kind": "choice",
    "name": "CONSOLA",
    "default": "series-s",
    "values": [
     {
      "value": "series-s",
-     "label": "Series S (1080p, recommended)"
+     "label": "Series S (faster)"
     },
     {
      "value": "series-x",
-     "label": "Series X (4K, very slow)"
+     "label": "Series X (4K, slow here)"
     }
    ],
    "presets": {
-    "performance": "series-s",
-    "balanced": "series-s",
-    "quality": "series-s"
+    "low": "series-s",
+    "medium": "series-s",
+    "high": "series-s"
    },
    "effect": "fps",
    "risk": "safe",
    "level": "basic",
    "requires": "",
-   "shader_cache": true
+   "shader_cache": true,
+   "order": 40
   },
   {
    "id": "window_size",
@@ -332,9 +491,9 @@
     }
    ],
    "presets": {
-    "performance": "1280x720",
-    "balanced": "1280x720",
-    "quality": "1920x1080"
+    "low": "1280x720",
+    "medium": "1280x720",
+    "high": "1920x1080"
    },
    "effect": "quality",
    "risk": "safe",
@@ -370,9 +529,9 @@
     }
    ],
    "presets": {
-    "performance": "1280x720",
-    "balanced": "1280x720",
-    "quality": "1920x1080"
+    "low": "1280x720",
+    "medium": "1280x720",
+    "high": "1920x1080"
    },
    "effect": "quality",
    "risk": "safe",
@@ -400,9 +559,9 @@
     }
    ],
    "presets": {
-    "performance": "1",
-    "balanced": "1",
-    "quality": "1"
+    "low": "1",
+    "medium": "1",
+    "high": "1"
    },
    "effect": "stability",
    "risk": "safe",
@@ -413,7 +572,7 @@
   {
    "id": "texture_room",
    "tab": "graphics",
-   "group": "res",
+   "group": "memory",
    "label": "VRAM for textures (%)",
    "help": "How much of the 8 GB card may hold texture copies. 95 uses almost all VRAM for textures: best texture quality, little headroom. Lower values leave slack so VRAM does not spill into RAM over the slow PCIe link, which would cause stutter; Max FPS preset uses 85. Effect on FPS not measured. Lower it if you see stutter or crashes after long play.",
    "kind": "number",
@@ -423,9 +582,9 @@
    "max": 98,
    "step": 1,
    "presets": {
-    "performance": "85",
-    "balanced": "95",
-    "quality": "95"
+    "low": "85",
+    "medium": "95",
+    "high": "95"
    },
    "effect": "quality",
    "risk": "safe",
@@ -436,7 +595,7 @@
   {
    "id": "card_room_targets",
    "tab": "graphics",
-   "group": "res",
+   "group": "memory",
    "label": "VRAM reserved for render targets (MB)",
    "help": "VRAM reserved for render targets, in MB (emulator default 3072). At Series S scale the targets use about 1.3 GB, so 1800 frees VRAM for textures. Too low risks running out of target memory and crashing; too high takes VRAM from textures. Not measured. Leave it at 1800 unless you raise the render scale a lot.",
    "kind": "number",
@@ -446,9 +605,9 @@
    "max": 4096,
    "step": 128,
    "presets": {
-    "performance": "1800",
-    "balanced": "1800",
-    "quality": "1800"
+    "low": "1800",
+    "medium": "1800",
+    "high": "1800"
    },
    "effect": "memory",
    "risk": "safe",
@@ -459,7 +618,7 @@
   {
    "id": "shader_wait",
    "tab": "graphics",
-   "group": "res",
+   "group": "memory",
    "label": "Shader wait per frame (ms)",
    "help": "How long (ms) a frame may wait for a shader pipeline that is still being built before it drops the draw. Higher = fewer missing objects but longer hitches (a stuck frame can last seconds at 10000); 0 never waits: smooth, but things pop in or are missing. Not measured per step. Keep 10000; lower it only if you see long freezes while shaders compile.",
    "kind": "choice",
@@ -484,9 +643,9 @@
     }
    ],
    "presets": {
-    "performance": "1000",
-    "balanced": "10000",
-    "quality": "30000"
+    "low": "1000",
+    "medium": "10000",
+    "high": "30000"
    },
    "effect": "stability",
    "risk": "safe",
@@ -497,7 +656,7 @@
   {
    "id": "card_buffers_mb",
    "tab": "performance",
-   "group": "res",
+   "group": "memory",
    "label": "GPU buffer pool (MB)",
    "help": "Memory for buffers kept on the video card instead of game RAM. Measured by the fork author on another PC together with other switches: 420-450 ms down to 240-350 ms per frame; not measured separately here. Takes VRAM away from textures: on an 8 GB card use 1024 if textures start to stutter. 0 turns it off. Keep 1536.",
    "kind": "choice",
@@ -526,9 +685,9 @@
     }
    ],
    "presets": {
-    "performance": "1536",
-    "balanced": "1536",
-    "quality": "1536"
+    "low": "1536",
+    "medium": "1536",
+    "high": "1536"
    },
    "effect": "fps",
    "risk": "safe",
@@ -560,9 +719,9 @@
     }
    ],
    "presets": {
-    "performance": "256",
-    "balanced": "",
-    "quality": ""
+    "low": "256",
+    "medium": "",
+    "high": ""
    },
    "effect": "cpu",
    "risk": "experimental",
@@ -590,9 +749,9 @@
     }
    ],
    "presets": {
-    "performance": "1",
-    "balanced": "",
-    "quality": ""
+    "low": "1",
+    "medium": "",
+    "high": ""
    },
    "effect": "cpu",
    "risk": "experimental",
@@ -620,9 +779,9 @@
     }
    ],
    "presets": {
-    "performance": "1",
-    "balanced": "",
-    "quality": ""
+    "low": "1",
+    "medium": "",
+    "high": ""
    },
    "effect": "cpu",
    "risk": "experimental",
@@ -654,9 +813,9 @@
     }
    ],
    "presets": {
-    "performance": "1",
-    "balanced": "0",
-    "quality": "0"
+    "low": "1",
+    "medium": "0",
+    "high": "0"
    },
    "effect": "cpu",
    "risk": "experimental",
@@ -684,9 +843,9 @@
     }
    ],
    "presets": {
-    "performance": "1",
-    "balanced": "",
-    "quality": ""
+    "low": "1",
+    "medium": "",
+    "high": ""
    },
    "effect": "cpu",
    "risk": "experimental",
@@ -714,9 +873,9 @@
     }
    ],
    "presets": {
-    "performance": "1",
-    "balanced": "",
-    "quality": ""
+    "low": "1",
+    "medium": "",
+    "high": ""
    },
    "effect": "cpu",
    "risk": "experimental",
@@ -744,9 +903,9 @@
     }
    ],
    "presets": {
-    "performance": "1",
-    "balanced": "",
-    "quality": ""
+    "low": "1",
+    "medium": "",
+    "high": ""
    },
    "effect": "cpu",
    "risk": "experimental",
@@ -774,9 +933,9 @@
     }
    ],
    "presets": {
-    "performance": "1",
-    "balanced": "",
-    "quality": ""
+    "low": "1",
+    "medium": "",
+    "high": ""
    },
    "effect": "cpu",
    "risk": "experimental",
@@ -804,9 +963,9 @@
     }
    ],
    "presets": {
-    "performance": "1",
-    "balanced": "",
-    "quality": ""
+    "low": "1",
+    "medium": "",
+    "high": ""
    },
    "effect": "cpu",
    "risk": "experimental",
@@ -834,9 +993,9 @@
     }
    ],
    "presets": {
-    "performance": "1",
-    "balanced": "1",
-    "quality": "1"
+    "low": "1",
+    "medium": "1",
+    "high": "1"
    },
    "effect": "quality",
    "risk": "safe",
@@ -864,9 +1023,9 @@
     }
    ],
    "presets": {
-    "performance": "1",
-    "balanced": "1",
-    "quality": "1"
+    "low": "1",
+    "medium": "1",
+    "high": "1"
    },
    "effect": "fps",
    "risk": "safe",
@@ -894,9 +1053,9 @@
     }
    ],
    "presets": {
-    "performance": "1",
-    "balanced": "1",
-    "quality": "1"
+    "low": "1",
+    "medium": "1",
+    "high": "1"
    },
    "effect": "fps",
    "risk": "safe",
@@ -907,7 +1066,7 @@
   {
    "id": "dynamic_slots",
    "tab": "performance",
-   "group": "res",
+   "group": "memory",
    "label": "Descriptor slots",
    "help": "How many view slots the emulator may use for dynamic data. NVIDIA limits the view heap to 1,000,000; with too few slots the emulator drops draws (shown as DROP in the F3 panel, objects missing). Gain: stability and no missing objects. Risk: the maximum can hit the driver limit. 524288 is approved; raise it only if you see DROP counting up.",
    "kind": "choice",
@@ -928,9 +1087,9 @@
     }
    ],
    "presets": {
-    "performance": "524288",
-    "balanced": "524288",
-    "quality": "524288"
+    "low": "524288",
+    "medium": "524288",
+    "high": "524288"
    },
    "effect": "stability",
    "risk": "safe",
@@ -958,9 +1117,9 @@
     }
    ],
    "presets": {
-    "performance": "1",
-    "balanced": "1",
-    "quality": "1"
+    "low": "1",
+    "medium": "1",
+    "high": "1"
    },
    "effect": "stability",
    "risk": "safe",
@@ -988,9 +1147,9 @@
     }
    ],
    "presets": {
-    "performance": "0",
-    "balanced": "0",
-    "quality": "0"
+    "low": "0",
+    "medium": "0",
+    "high": "0"
    },
    "effect": "cpu",
    "risk": "safe",
@@ -1018,9 +1177,9 @@
     }
    ],
    "presets": {
-    "performance": "1",
-    "balanced": "1",
-    "quality": "1"
+    "low": "1",
+    "medium": "1",
+    "high": "1"
    },
    "effect": "fps",
    "risk": "safe",
@@ -1048,9 +1207,9 @@
     }
    ],
    "presets": {
-    "performance": "0",
-    "balanced": "0",
-    "quality": "0"
+    "low": "0",
+    "medium": "0",
+    "high": "0"
    },
    "effect": "fps",
    "risk": "experimental",
@@ -1082,9 +1241,9 @@
     }
    ],
    "presets": {
-    "performance": "error",
-    "balanced": "warn,victory_gpu::host=info,victory_gpu::copystat=info,victory_gpu::list=info,victory_gpu::port=info",
-    "quality": "warn,victory_gpu::host=info,victory_gpu::copystat=info,victory_gpu::list=info,victory_gpu::port=info"
+    "low": "error",
+    "medium": "warn,victory_gpu::host=info,victory_gpu::copystat=info,victory_gpu::list=info,victory_gpu::port=info",
+    "high": "warn,victory_gpu::host=info,victory_gpu::copystat=info,victory_gpu::list=info,victory_gpu::port=info"
    },
    "effect": "cpu",
    "risk": "safe",
@@ -1095,8 +1254,8 @@
   {
    "id": "panel",
    "tab": "performance",
-   "group": "advanced",
-   "label": "F3 stats panel",
+   "group": "sys_overlay",
+   "label": "Stats panel (F3)",
    "help": "Shows FPS, frame time, CPU/GPU and memory at the top-left of the game (in game, F3 cycles: compact box, then the detail box stacked below it, then hidden). Drawing it is cheap (it updates every 250 ms). Off starts it hidden. Keep On while tuning; turn off for a clean image.",
    "kind": "toggle",
    "name": "VICTORY_PANEL",
@@ -1112,22 +1271,23 @@
     }
    ],
    "presets": {
-    "performance": "1",
-    "balanced": "1",
-    "quality": "1"
+    "low": "1",
+    "medium": "1",
+    "high": "1"
    },
    "effect": "cpu",
    "risk": "safe",
    "level": "basic",
    "requires": "",
-   "shader_cache": false
+   "shader_cache": false,
+   "order": 20
   },
   {
    "id": "warm_up",
    "tab": "performance",
    "group": "cpu",
-   "label": "Shader warm-up before start",
-   "help": "Prepares the known shader pipelines with a progress bar before the game opens. Gain: much less stutter once playing. Cost: the first start can take a long time (limited by the time limit below). Use On; turn off only if you accept stutter for a quick start.",
+   "label": "Warm up shaders before playing",
+   "help": "After PLAY the start screen prepares the known shader pipelines and shows a progress bar (with Cancel and Skip warm-up buttons) before the game opens. Gain: much less stutter once playing. Cost: the first start after an update can take several minutes (limited by the time limit below). Off = never warm up, the game starts at once and may stutter. Variable: AQUECER.",
    "kind": "toggle",
    "name": "AQUECER",
    "default": "1",
@@ -1142,9 +1302,9 @@
     }
    ],
    "presets": {
-    "performance": "1",
-    "balanced": "1",
-    "quality": "1"
+    "low": "1",
+    "medium": "1",
+    "high": "1"
    },
    "effect": "stability",
    "risk": "safe",
@@ -1165,9 +1325,9 @@
    "max": 240,
    "step": 5,
    "presets": {
-    "performance": "10",
-    "balanced": "20",
-    "quality": "0"
+    "low": "10",
+    "medium": "20",
+    "high": "0"
    },
    "effect": "stability",
    "risk": "safe",
@@ -1196,9 +1356,9 @@
    ],
    "special": "prompts",
    "presets": {
-    "performance": "0",
-    "balanced": "0",
-    "quality": "0"
+    "low": "0",
+    "medium": "0",
+    "high": "0"
    },
    "effect": "input",
    "risk": "safe",
@@ -1227,9 +1387,9 @@
    ],
    "input_ini": "MouseEnabled",
    "presets": {
-    "performance": "1",
-    "balanced": "1",
-    "quality": "1"
+    "low": "1",
+    "medium": "1",
+    "high": "1"
    },
    "effect": "input",
    "risk": "safe",
@@ -1251,9 +1411,9 @@
    "step": 0.01,
    "input_ini": "MouseSensitivity",
    "presets": {
-    "performance": "0.81",
-    "balanced": "0.81",
-    "quality": "0.81"
+    "low": "0.81",
+    "medium": "0.81",
+    "high": "0.81"
    },
    "effect": "input",
    "risk": "safe",
@@ -1275,9 +1435,9 @@
    "step": 0.1,
    "input_ini": "MouseCameraBoost",
    "presets": {
-    "performance": "1.6",
-    "balanced": "1.6",
-    "quality": "1.6"
+    "low": "1.6",
+    "medium": "1.6",
+    "high": "1.6"
    },
    "effect": "input",
    "risk": "safe",
@@ -1299,9 +1459,9 @@
    "step": 0.001,
    "input_ini": "MouseDeadzone",
    "presets": {
-    "performance": "0.017",
-    "balanced": "0.017",
-    "quality": "0.017"
+    "low": "0.017",
+    "medium": "0.017",
+    "high": "0.017"
    },
    "effect": "input",
    "risk": "safe",
@@ -1330,9 +1490,9 @@
    ],
    "input_ini": "MouseInvertY",
    "presets": {
-    "performance": "0",
-    "balanced": "0",
-    "quality": "0"
+    "low": "0",
+    "medium": "0",
+    "high": "0"
    },
    "effect": "input",
    "risk": "safe",
@@ -1351,9 +1511,9 @@
    "default": "",
    "special": "mouse_config",
    "presets": {
-    "performance": "",
-    "balanced": "",
-    "quality": ""
+    "low": "",
+    "medium": "",
+    "high": ""
    },
    "effect": "input",
    "risk": "safe",
@@ -1381,9 +1541,9 @@
     }
    ],
    "presets": {
-    "performance": "1",
-    "balanced": "1",
-    "quality": "1"
+    "low": "1",
+    "medium": "1",
+    "high": "1"
    },
    "effect": "quality",
    "risk": "safe",
@@ -1411,9 +1571,9 @@
     }
    ],
    "presets": {
-    "performance": "1",
-    "balanced": "1",
-    "quality": "1"
+    "low": "1",
+    "medium": "1",
+    "high": "1"
    },
    "effect": "quality",
    "risk": "safe",
@@ -1441,9 +1601,9 @@
     }
    ],
    "presets": {
-    "performance": "1",
-    "balanced": "1",
-    "quality": "1"
+    "low": "1",
+    "medium": "1",
+    "high": "1"
    },
    "effect": "quality",
    "risk": "safe",
@@ -1471,9 +1631,9 @@
     }
    ],
    "presets": {
-    "performance": "1",
-    "balanced": "1",
-    "quality": "1"
+    "low": "1",
+    "medium": "1",
+    "high": "1"
    },
    "effect": "quality",
    "risk": "safe",
@@ -1501,9 +1661,9 @@
     }
    ],
    "presets": {
-    "performance": "1",
-    "balanced": "1",
-    "quality": "1"
+    "low": "1",
+    "medium": "1",
+    "high": "1"
    },
    "effect": "quality",
    "risk": "safe",
@@ -1531,9 +1691,9 @@
     }
    ],
    "presets": {
-    "performance": "1",
-    "balanced": "1",
-    "quality": "1"
+    "low": "1",
+    "medium": "1",
+    "high": "1"
    },
    "effect": "quality",
    "risk": "safe",
@@ -1546,7 +1706,7 @@
    "tab": "fixes",
    "group": "imgfix",
    "label": "Pool small textures at 4 KiB",
-   "help": "Packs small textures in 4 KiB pieces instead of 64 KiB blocks. Gain: saves VRAM, useful on 8 GB cards; the fork author left it Off by default. Risk: not measured here. Turn off only if you see new texture problems.",
+   "help": "What it does: packs small textures in 4 KiB pieces instead of 64 KiB blocks. Gain: saves VRAM, useful on 8 GB cards. Risk: not measured here; turn it off only if you see new texture problems. The Max FPS preset (LOW) sets it Off: that is the fork author's value, not measured here.",
    "kind": "toggle",
    "name": "VICTORY_POOL_SMALL",
    "default": "1",
@@ -1561,9 +1721,9 @@
     }
    ],
    "presets": {
-    "performance": "1",
-    "balanced": "1",
-    "quality": "1"
+    "low": "0",
+    "medium": "1",
+    "high": "1"
    },
    "effect": "quality",
    "risk": "safe",
@@ -1599,10 +1759,10 @@
     }
    ],
    "presets": {
-    "performance": "",
-    "balanced": "",
-    "quality": "1500",
-    "ultra": "1000"
+    "low": "",
+    "medium": "",
+    "high": "1500",
+    "very_high": "1000"
    },
    "effect": "quality",
    "risk": "experimental",
@@ -1634,10 +1794,10 @@
     }
    ],
    "presets": {
-    "performance": "",
-    "balanced": "",
-    "quality": "250,3",
-    "ultra": "500,3"
+    "low": "",
+    "medium": "",
+    "high": "250,3",
+    "very_high": "500,3"
    },
    "effect": "quality",
    "risk": "experimental",
@@ -1648,32 +1808,33 @@
   {
    "id": "water_skip",
    "tab": "fixes",
-   "group": "light",
-   "label": "Water light skip",
-   "help": "Skips some water light shader work. Possible small GPU gain (not measured) but water may look wrong. Changing it rebuilds the shader cache (long first start). Experimental, off by default; leave it off unless you want to experiment.",
+   "group": "g_light",
+   "label": "Water light",
+   "help": "What it does: the water's tiled light (two shaders) leaves whole tiles of open water dark on 32-lane GPUs such as NVIDIA. Off skips it: no dark blocks, water darker and bluer. Gain: no dark blocks, and about 15 ms less GPU a frame on such a card (the code notes' figure; not measured here, and this PC is CPU-bound so it will not raise FPS). Risk: the water looks different; changing it rebuilds the shader cache (long first start). Use when: you see dark blocks on the water. On = the water as the game draws it (default).",
    "kind": "choice",
    "name": "VICTORY_WATER_SKIP",
    "default": "",
    "values": [
     {
      "value": "",
-     "label": "Off (default)"
+     "label": "On (green, dark blocks)"
     },
     {
      "value": "1",
-     "label": "On"
+     "label": "Off (no dark blocks)"
     }
    ],
    "presets": {
-    "performance": "",
-    "balanced": "",
-    "quality": ""
+    "low": "",
+    "medium": "",
+    "high": ""
    },
    "effect": "quality",
    "risk": "experimental",
    "level": "basic",
    "requires": "",
-   "shader_cache": true
+   "shader_cache": true,
+   "order": 50
   },
   {
    "id": "thread_ticket",
@@ -1695,9 +1856,9 @@
     }
    ],
    "presets": {
-    "performance": "",
-    "balanced": "",
-    "quality": ""
+    "low": "",
+    "medium": "",
+    "high": ""
    },
    "effect": "stability",
    "risk": "experimental",
@@ -1733,9 +1894,9 @@
     }
    ],
    "presets": {
-    "performance": "1",
-    "balanced": "1",
-    "quality": "1"
+    "low": "1",
+    "medium": "1",
+    "high": "1"
    },
    "effect": "quality",
    "risk": "experimental",
@@ -2112,9 +2273,9 @@
   {
    "id": "card_buffers_min_kb",
    "tab": "advanced",
-   "group": "res",
+   "group": "memory",
    "label": "Card buffers minimum (KB)",
-   "help": "Buffers smaller than this stay in RAM instead of the card. 1024 KB is approved (about 85 copies on the card). A fork reported 64 raised FPS from about 14 to about 20 with 2048 MB on its PC, but our approved setup keeps 1024. A lower value puts many more buffers in VRAM.",
+   "help": "What it does: buffers smaller than this stay in RAM instead of the card. 1024 KB is approved (about 85 copies on the card); 64 puts many more buffers in VRAM. Gain: a fork reported 64 raised its FPS from about 14 to about 20 with 2048 MB on its PC; not measured here. Risk: more VRAM use on an 8 GB card. The Max FPS preset (LOW) uses 64: that is the fork author's value, not measured here; Balanced and Quality keep 1024.",
    "kind": "choice",
    "name": "VICTORY_CARD_BUFFERS_MIN_KB",
    "default": "1024",
@@ -2130,9 +2291,14 @@
    ],
    "effect": "memory",
    "risk": "safe",
-   "level": "advanced",
+   "level": "basic",
    "requires": "",
-   "shader_cache": false
+   "shader_cache": false,
+   "presets": {
+    "low": "64",
+    "medium": "1024",
+    "high": "1024"
+   }
   },
   {
    "id": "placed_order",
@@ -2316,9 +2482,9 @@
   {
    "id": "bvh_builder",
    "tab": "advanced",
-   "group": "advanced",
-   "label": "Ray tracing (real lighting)",
-   "help": "Real ray tracing: correct lighting, about 40 ms more per frame, not verified stable. Same switch as Indirect lighting = Ray tracing. Use only to look at the image, not to play.",
+   "group": "g_light",
+   "label": "Ray tracing (slow, broken)",
+   "help": "What it does: builds the ray-tracing structure so the game traces real rays (correct indirect light). Same switch as Indirect lighting = Ray tracing. Gain: image only. Risk: about 40 ms more per frame and not verified stable, so it is slow and can break. Use when: only to look at the image, not to play.",
    "kind": "choice",
    "name": "VICTORY_BVH_BUILDER",
    "default": "",
@@ -2336,7 +2502,8 @@
    "risk": "experimental",
    "level": "advanced",
    "requires": "",
-   "shader_cache": false
+   "shader_cache": false,
+   "order": 40
   },
   {
    "id": "relay",
@@ -2420,7 +2587,7 @@
   {
    "id": "card_steps",
    "tab": "advanced",
-   "group": "res",
+   "group": "memory",
    "label": "Card steps",
    "help": "How many steps of card-side work are used (2 default). Affects how copy work is split between card and CPU. Not measured separately. Keep 2; 0 turns it off.",
    "kind": "choice",
@@ -2449,21 +2616,13 @@
   {
    "id": "ambient_stand_in",
    "tab": "advanced",
-   "group": "light",
-   "label": "Ambient stand-in",
-   "help": "Strength of the ambient stand-in used when Indirect lighting is not Flat (Flat overrides it). Image only: no FPS effect expected, not measured. 0.8 is the default; lower is darker, 1 brighter. Matters only if you use Normal indirect lighting.",
+   "group": "g_light",
+   "label": "Light estimate",
+   "help": "What it does: how much of the emulator's own estimate of the indirect light to use. Without ray tracing the game leaves dark blotches or black rooms; the estimate fills them in (1.0 = all of it, 0.8 default, 0.5 half, Off = the game's own dark output). Gain: image only: no FPS effect expected (not measured). Risk: low; too high looks washed out, Off brings the dark blotches back. Use when: indoor or night scenes look too dark (raise) or too flat (lower). Note: the 'Indirect lighting = Flat' mode (the Indirect lighting mode card) sets its constant only when this variable is not set, and the launcher always writes it, so this value is the one that applies.",
    "kind": "choice",
    "name": "VICTORY_AMBIENT",
    "default": "0.8",
    "values": [
-    {
-     "value": "0",
-     "label": "Off (no stand-in)"
-    },
-    {
-     "value": "0.5",
-     "label": "0.5 (darker)"
-    },
     {
      "value": "0.8",
      "label": "0.8 (default)"
@@ -2471,13 +2630,22 @@
     {
      "value": "1",
      "label": "1.0 (brighter)"
+    },
+    {
+     "value": "0.5",
+     "label": "0.5 (darker)"
+    },
+    {
+     "value": "0",
+     "label": "Off"
     }
    ],
    "effect": "quality",
    "risk": "safe",
    "level": "advanced",
    "requires": "",
-   "shader_cache": false
+   "shader_cache": false,
+   "order": 10
   },
   {
    "id": "thin",
@@ -2721,7 +2889,7 @@
    "tab": "advanced",
    "group": "advanced",
    "label": "Sync fine (heap records)",
-   "help": "Finer heap record sync: it syncs smaller pieces. Possible CPU saving; not measured. Experimental, off by default. Turn on alone and off if the image breaks.",
+   "help": "What it does: finer heap record sync: it syncs smaller pieces. Gain: possible CPU saving; not measured. Risk: experimental; turn it on alone and off if the image breaks. The Max FPS preset (LOW) turns it On: that is the fork author's value, not measured here.",
    "kind": "choice",
    "name": "VICTORY_SYNC_FINE",
    "default": "",
@@ -2737,9 +2905,14 @@
    ],
    "effect": "cpu",
    "risk": "experimental",
-   "level": "advanced",
+   "level": "basic",
    "requires": "",
-   "shader_cache": false
+   "shader_cache": false,
+   "presets": {
+    "low": "1",
+    "medium": "",
+    "high": ""
+   }
   },
   {
    "id": "front_plan",
@@ -2790,6 +2963,265 @@
    "level": "advanced",
    "requires": "",
    "shader_cache": false
+  },
+  {
+   "id": "series_x_picture",
+   "group": "g_picture",
+   "order": 10,
+   "label": "Series X picture",
+   "help": "What it does: the output size and how the picture is made when the console is Series X: 2560x1440 native, 1080p rendered and stretched to 1440p, or the 3840x2160 the emulator gives today. Gain: 1440p costs far less GPU than 4K (Series X measured 3-5 FPS here at 4K; 1440p not measured). Risk: patches bytes of the game (retail build only) and the picture must be checked. Use when: you run Series X on a strong PC. Only applies with Console = Series X.",
+   "kind": "choice",
+   "name": "",
+   "default": "4k",
+   "values": [
+    {
+     "value": "1440",
+     "label": "2560x1440",
+     "env": {
+      "VICTORY_NATIVE_1440P": "1"
+     }
+    },
+    {
+     "value": "1080to1440",
+     "label": "1080p to 1440p",
+     "env": {
+      "VICTORY_RENDER_1080P": "1"
+     }
+    },
+    {
+     "value": "4k",
+     "label": "3840x2160 (today)",
+     "env": {}
+    }
+   ],
+   "effect": "quality",
+   "risk": "experimental",
+   "level": "advanced",
+   "requires": "",
+   "shader_cache": false,
+   "available": true
+  },
+  {
+   "id": "dlss",
+   "group": "g_dlss",
+   "order": 10,
+   "label": "DLSS",
+   "help": "What it does: NVIDIA's AI upscaler: the game renders smaller and DLSS rebuilds the picture (DLAA = same size, better edges). DLSS and Frame Generation only work on the GPU: they do NOT raise FPS in a game limited by the CPU like this one (about 9-11 FPS here, 6 cores busy). Gain: GPU time and image quality only; not measured. Risk: needs an NVIDIA RTX card and the Streamline DLLs (verified copies are in bin\\streamline, not loaded by anything yet); a high-risk code path. Use when: a GPU-limited PC. Not useful on this one.",
+   "kind": "choice",
+   "name": "",
+   "default": "off",
+   "values": [
+    {
+     "value": "off",
+     "label": "Off",
+     "env": {}
+    },
+    {
+     "value": "quality",
+     "label": "Quality",
+     "env": {
+      "VICTORY_DLSS": "1",
+      "VICTORY_DLSS_MODE": "quality"
+     }
+    },
+    {
+     "value": "balanced",
+     "label": "Balanced",
+     "env": {
+      "VICTORY_DLSS": "1",
+      "VICTORY_DLSS_MODE": "balanced"
+     }
+    },
+    {
+     "value": "performance",
+     "label": "Performance",
+     "env": {
+      "VICTORY_DLSS": "1",
+      "VICTORY_DLSS_MODE": "performance"
+     }
+    },
+    {
+     "value": "dlaa",
+     "label": "DLAA (native)",
+     "env": {
+      "VICTORY_DLSS": "1",
+      "VICTORY_DLSS_MODE": "dlaa"
+     }
+    }
+   ],
+   "effect": "quality",
+   "risk": "experimental",
+   "level": "advanced",
+   "requires": "",
+   "shader_cache": false,
+   "available": false,
+   "unavailable_note": "NOT IMPLEMENTED YET: DLSS and Frame Generation need the NVIDIA Streamline layer, which the emulator does not have yet. This setting is never written to launcher-env.cmd."
+  },
+  {
+   "id": "dlss_model",
+   "group": "g_dlss",
+   "order": 20,
+   "label": "DLSS model",
+   "help": "What it does: which DLSS neural-network preset to use (K, L and M are the newer transformer models; Default lets the library choose). Gain: image quality only (sharpness, ghosting); no FPS effect, not measured. Risk: the newer models need a recent nvngx_dlss.dll. Use when: DLSS is on and you see ghosting or shimmer.",
+   "kind": "choice",
+   "name": "VICTORY_DLSS_PRESET",
+   "default": "",
+   "values": [
+    {
+     "value": "",
+     "label": "Default"
+    },
+    {
+     "value": "k",
+     "label": "K"
+    },
+    {
+     "value": "j",
+     "label": "J"
+    },
+    {
+     "value": "m",
+     "label": "M"
+    },
+    {
+     "value": "l",
+     "label": "L"
+    }
+   ],
+   "effect": "quality",
+   "risk": "experimental",
+   "level": "advanced",
+   "requires": "",
+   "shader_cache": false,
+   "available": false,
+   "unavailable_note": "NOT IMPLEMENTED YET: DLSS and Frame Generation need the NVIDIA Streamline layer, which the emulator does not have yet. This setting is never written to launcher-env.cmd."
+  },
+  {
+   "id": "frame_generation",
+   "group": "g_dlss",
+   "order": 30,
+   "label": "Frame generation",
+   "help": "What it does: inserts generated frames between the real ones (2x to 6x; more than 2x needs an RTX 50). DLSS and Frame Generation only work on the GPU: they do NOT raise FPS in a game limited by the CPU like this one (about 9-11 FPS here, 6 cores busy). Gain: more frames SHOWN, not a faster game; from a base of 9-11 FPS the picture would be poor (the fork's author suggests a base above 60 FPS); not measured here. Risk: it ADDS INPUT LAG (the game answers your controls later), needs about 1.5-2 GB more VRAM and can smear fast motion. Use when: never on this PC; only on a PC already above 60 FPS.",
+   "kind": "choice",
+   "name": "",
+   "default": "0",
+   "values": [
+    {
+     "value": "0",
+     "label": "Off",
+     "env": {}
+    },
+    {
+     "value": "2",
+     "label": "2x",
+     "env": {
+      "VICTORY_FRAMEGEN": "1",
+      "VICTORY_FRAMEGEN_X": "2"
+     }
+    },
+    {
+     "value": "3",
+     "label": "3x",
+     "env": {
+      "VICTORY_FRAMEGEN": "1",
+      "VICTORY_FRAMEGEN_X": "3"
+     }
+    },
+    {
+     "value": "4",
+     "label": "4x",
+     "env": {
+      "VICTORY_FRAMEGEN": "1",
+      "VICTORY_FRAMEGEN_X": "4"
+     }
+    },
+    {
+     "value": "5",
+     "label": "5x",
+     "env": {
+      "VICTORY_FRAMEGEN": "1",
+      "VICTORY_FRAMEGEN_X": "5"
+     }
+    },
+    {
+     "value": "6",
+     "label": "6x (most)",
+     "env": {
+      "VICTORY_FRAMEGEN": "1",
+      "VICTORY_FRAMEGEN_X": "6"
+     }
+    }
+   ],
+   "effect": "fps",
+   "risk": "experimental",
+   "level": "advanced",
+   "requires": "",
+   "shader_cache": false,
+   "available": false,
+   "unavailable_note": "NOT IMPLEMENTED YET: DLSS and Frame Generation need the NVIDIA Streamline layer, which the emulator does not have yet. This setting is never written to launcher-env.cmd."
+  },
+  {
+   "id": "frame_gen_type",
+   "group": "g_dlss",
+   "order": 40,
+   "label": "Frame generation type",
+   "help": "What it does: picks the generator: DLSS (NVIDIA RTX), FSR 3 (AMD; also runs on older cards) or Auto. Same limits as Frame generation: more shown frames, more input lag, no gain in a CPU-limited game; not measured. Risk: FSR 3 needs AMD's DLLs, which are not in this folder and are not planned. Use when: Frame generation is on.",
+   "kind": "choice",
+   "name": "",
+   "default": "auto",
+   "values": [
+    {
+     "value": "auto",
+     "label": "Auto",
+     "env": {}
+    },
+    {
+     "value": "dlss",
+     "label": "DLSS",
+     "env": {}
+    },
+    {
+     "value": "fsr",
+     "label": "FSR 3 (older cards)",
+     "env": {
+      "VICTORY_FSR_FRAMEGEN": "1"
+     }
+    }
+   ],
+   "effect": "fps",
+   "risk": "experimental",
+   "level": "advanced",
+   "requires": "",
+   "shader_cache": false,
+   "available": false,
+   "unavailable_note": "NOT IMPLEMENTED YET: DLSS and Frame Generation need the NVIDIA Streamline layer, which the emulator does not have yet. This setting is never written to launcher-env.cmd."
+  },
+  {
+   "id": "mfg_unlocker",
+   "group": "g_dlss",
+   "order": 50,
+   "label": "MFG unlocker (mod, RTX 20/30)",
+   "help": "What it does: loads a community mod (MFG-Unlocker) that unlocks multi-frame generation on RTX 20/30 cards. Gain: none measured; useless on an RTX 50. Risk: third-party code loaded into the game process, with no NVIDIA signature (its fork author calls it 'not tested'). Use when: never without your own explicit approval; kept off.",
+   "kind": "choice",
+   "name": "VICTORY_MFG_UNLOCKER",
+   "default": "",
+   "values": [
+    {
+     "value": "",
+     "label": "Off"
+    },
+    {
+     "value": "1",
+     "label": "On"
+    }
+   ],
+   "effect": "fps",
+   "risk": "needs-test",
+   "level": "advanced",
+   "requires": "",
+   "shader_cache": false,
+   "available": false,
+   "unavailable_note": "DISABLED ON PURPOSE: this is a third-party mod (dashdogy/MFG-Unlocker). It is not downloaded, not included and not supported, and this switch is never written to launcher-env.cmd."
   }
  ]
 }

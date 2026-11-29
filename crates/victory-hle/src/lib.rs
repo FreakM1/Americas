@@ -25,6 +25,8 @@ pub mod runtime;
 pub use host::HostPolicy;
 pub use registry::{HleExport, HleModule, registry};
 pub use victory_gpu::console;
+/// The F1 menu's saved choices, which the front end applies at the start (`menu-settings.txt`).
+pub use victory_gpu::menu_settings;
 #[cfg(all(windows, feature = "diagnostics"))]
 pub use victory_gpu::replay;
 

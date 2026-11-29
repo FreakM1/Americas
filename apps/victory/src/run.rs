@@ -204,6 +204,23 @@ pub fn run(
             None => println!("frame rate: our clock {ms} ms; the title's own rate (30) left as it is"),
         }
     }
+    // A 2560x1440 output (VICTORY_NATIVE_1440P=1; VICTORY_RENDER_1080P=1 for a
+    // 1920x1080 scene scaled to it; off without them): Series X only, the
+    // title's mode table, scanout reservation, scene scale and Settings
+    // viewport patched in memory (victory-loader's `output_1440p`).
+    #[cfg(windows)]
+    if execute && let Some(scene) = victory_loader::output_1440p::asked() {
+        if matches!(console, Console::SeriesX) {
+            let size = image.info().size_of_image as usize;
+            // SAFETY: the image stays mapped and nothing of it has run yet.
+            match unsafe { victory_loader::output_1440p::apply(image.base(), size, scene) } {
+                Ok((w, h)) => println!("1440p output: 2560x1440, scene {w}x{h}"),
+                Err(why) => println!("1440p output: not applied ({why})"),
+            }
+        } else {
+            println!("1440p output: ignored (Series X only: with --console series-s the title upscales with FSR; use VICTORY_RENDER_SCALE=0.75)");
+        }
+    }
     if !execute {
         println!("not executing (pass --execute to start the title)");
         return Ok(());

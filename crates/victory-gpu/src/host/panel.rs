@@ -75,11 +75,63 @@ fn asked() -> bool {
 const OFF: u8 = 0;
 const COMPACT: u8 = 1;
 const DETAIL: u8 = 2;
+/// Only the one line of frame rate at the top (`VICTORY_FPS_LINE=1`): the
+/// resting state of F3's cycle in place of off.
+const LINE: u8 = 3;
+
+/// The line's box in the canvas's rows and columns: "FPS: 61.2  16.3 MS" at
+/// 2x text plus a margin.
+const LINE_W: u32 = 236;
+const LINE_H: u32 = 24;
+
+/// `VICTORY_FPS_LINE=1` (the VIctory-NVIDIA repository's name; off unless
+/// set): a line of frame rate in the upper left corner while the panel is
+/// off. Read once at the start; the F1 menu's FPS AT THE TOP row changes it
+/// while the game runs ([`set_line`]). Off, nothing of it runs.
+fn line_flag() -> &'static AtomicBool {
+    static ON: OnceLock<AtomicBool> = OnceLock::new();
+    ON.get_or_init(|| AtomicBool::new(crate::switch::on("VICTORY_FPS_LINE")))
+}
+
+fn line_asked() -> bool {
+    line_flag().load(Ordering::Relaxed)
+}
+
+/// No page asked for by the menu.
+const NONE: u8 = u8::MAX;
+
+/// The page the F1 menu asked for since the last frame (`NONE`: none); the next frame
+/// switches to it as F3 would.
+static WANT: AtomicU8 = AtomicU8::new(NONE);
+
+/// The menu's STATS PANEL row: the panel on (compact), or off (the line, if that is on).
+pub(super) fn set_panel(on: bool) {
+    let off = if line_asked() { LINE } else { OFF };
+    WANT.store(if on { COMPACT } else { off }, Ordering::Relaxed);
+}
+
+/// The menu's FPS AT THE TOP row: the line of frame rate, which shows while the panel is off.
+pub(super) fn set_line(on: bool) {
+    line_flag().store(on, Ordering::Relaxed);
+    if matches!(mode().load(Ordering::Relaxed), OFF | LINE) {
+        WANT.store(if on { LINE } else { OFF }, Ordering::Relaxed);
+    }
+}
+
+/// Whether the stats panel (not the line) is shown now.
+pub(super) fn panel_on() -> bool {
+    matches!(mode().load(Ordering::Relaxed), COMPACT | DETAIL)
+}
+
+/// Whether the line is wanted.
+pub(super) fn line_on() -> bool {
+    line_asked()
+}
 
 /// The page shown now (F3 goes compact, compact + detailed, off, compact...).
 fn mode() -> &'static AtomicU8 {
     static MODE: OnceLock<AtomicU8> = OnceLock::new();
-    MODE.get_or_init(|| AtomicU8::new(if asked() { COMPACT } else { OFF }))
+    MODE.get_or_init(|| AtomicU8::new(if asked() { COMPACT } else if line_asked() { LINE } else { OFF }))
 }
 
 /// Whether anything is shown now.
@@ -519,7 +571,12 @@ const I_PREP_TEX: usize = 31; // preparing: texture refreshes, us
 const I_CMP: usize = 32; // pieces compared on the card
 const I_FETCH: usize = 33; // pieces fetched from the card
 
-const COUNTERS: usize = 34;
+const I_DROP_WHY: usize = 34; // `VICTORY_DROP_WHY`: 5 places, drops by reason (`draw::DROP_WHY`)
+
+const I_READ: usize = 39; // `VICTORY_SETTLE_WHO`: 5 places, us waited for a title read by kind (`READ_US`)
+const I_WATCH: usize = 44; // `VICTORY_WATCH_SHADERS`: 5 places, dispatches of the watched shaders (`draw::WATCHED`)
+
+const COUNTERS: usize = 49;
 
 impl Counters {
     fn now() -> Counters {
@@ -558,6 +615,13 @@ impl Counters {
         a[I_RF_ASK] = get(&waits[1]);
         a[I_RF_HOLD] = get(&waits[2]);
         a[I_RF_ALL] = get(&waits[3]);
+        for k in 0..5 {
+            a[I_DROP_WHY + k] = get(&crate::draw::DROP_WHY[k]);
+        }
+        for k in 0..5 {
+            a[I_READ + k] = get(&super::READ_US[k]);
+            a[I_WATCH + k] = get(&crate::draw::WATCHED[k]);
+        }
         a[I_PREP_COPY] = get(&PREPARING[0]);
         a[I_PREP_TEX] = get(&PREPARING[2]);
         a[I_CMP] = get(&crate::shadow::CARD_STATS[2]);
@@ -593,6 +657,9 @@ impl Gauges {
         Gauges { queue, making: crate::pipeline::making(), late: super::late() }
     }
 }
+
+/// The place of "TITLE READ" in [`WHY_NAMES`].
+const WHY_READ_AT: usize = 4;
 
 const WHY_NAMES: [&str; WHYS] = [
     "SYNC SUBMIT",
@@ -667,8 +734,16 @@ fn detail_lines(c: &[f64; COUNTERS], g: &Gauges, fl: &Flags, ms: f64, gpu_pct: u
             hot(c[I_SETTLE_US] / 1e3, 3.0),
         ));
         let (top, us) = (0..WHYS).map(|k| (k, c[I_WHY + k])).fold((0, 0.0), |a, b| if b.1 > a.1 { b } else { a });
+        let ms2 = |us: f64| {
+            let v = us / 1e3;
+            if v >= 10.0 { format!("{:.0}", v.min(999.0)) } else { format!("{v:.1}") }
+        };
         out.push(if us < 50.0 {
             ("TOP SETTLE NONE".to_owned(), MUTED)
+        } else if top == WHY_READ_AT && super::settle_who() {
+            // Loop 5: the title read by what read it (copy, fill, texture, placed copy, card copy).
+            let r = |k: usize| ms2(c[I_READ + k]);
+            (format!("RD BUF {} FIL {} TEX {} PLC {} CRD {}", r(0), r(1), r(2), r(3), r(4)), ORANGE)
         } else {
             (format!("TOP SETTLE {} {} MS", WHY_NAMES[top], f1(us / 1e3)), hot(us / 1e3, 2.0))
         });
@@ -707,6 +782,27 @@ fn detail_lines(c: &[f64; COUNTERS], g: &Gauges, fl: &Flags, ms: f64, gpu_pct: u
         format!("PIPES {} | DROP {} | REC {} MS", g.making.min(999), (c[I_DROP].round() as u64).min(99_999), f1(c[I_REC] / 1e6)),
         hot(g.making as f64, 1.0),
     ));
+    if crate::draw::drop_why() {
+        // Loop 4: the drops by reason (RT = ray-tracing builder stages while it is off, OUT =
+        // left out on purpose, MK = pipeline still being made, NO = does not translate,
+        // OT = other), in place of the switches line.
+        let d = |k: usize| (c[I_DROP_WHY + k].round() as u64).min(9999);
+        out.push((format!("RT {} OUT {} MK {} NO {} OT {}", d(0), d(1), d(2), d(3), d(4)), hot((d(2) + d(3)) as f64, 1.0)));
+        return out;
+    }
+    if let Some(names) = crate::draw::watched_names() {
+        // Loop 5: dispatches per frame of the shaders `VICTORY_WATCH_SHADERS` names (the first
+        // four hex digits of each hash), in place of the switches line.
+        let mut text = String::new();
+        for (k, name) in names.iter().take(4).enumerate() {
+            if !text.is_empty() {
+                text.push(' ');
+            }
+            text.push_str(&format!("{} {:.1}", &name[..4.min(name.len())], c[I_WATCH + k].min(99.9)));
+        }
+        out.push((text, WHITE));
+        return out;
+    }
     out.push((
         format!(
             "P1 {} | P5 {} | FUSED {} | SYNC {}",
@@ -750,6 +846,8 @@ struct Snapshot {
     sys_ram_used_gb: f64,
     sys_ram_total_gb: f64,
     sys_commit_gb: f64,
+    /// The system's commit limit (RAM + page files), shown with `VICTORY_PANEL_COMMIT=1`.
+    sys_commit_limit_gb: f64,
     history_ms: Vec<f32>,
     /// The detailed box is shown below the compact one (F3), with these lines.
     detailed: bool,
@@ -946,10 +1044,25 @@ fn paint_compact(c: &mut Canvas, s: &Snapshot) {
 
     // RAM
     c.text(14, 328, 2, LABEL, "RAM");
-    let ram_line = format!(
-        "{:.1}/{:.1} GiB | CMT {:.1}",
-        s.sys_ram_used_gb, s.sys_ram_total_gb, s.sys_commit_gb
-    );
+    // Loop 4, `VICTORY_PANEL_COMMIT=1`: the commit charge against its limit (and what is left),
+    // the number that throttles the texture uploads (`residency::critical_commit`).
+    static SHOW_LIMIT: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    let show_limit = *SHOW_LIMIT.get_or_init(|| std::env::var_os("VICTORY_PANEL_COMMIT").is_some_and(|v| v == "1"));
+    let ram_line = if show_limit && s.sys_commit_limit_gb > 0.0 {
+        format!(
+            "{:.0}/{:.0} GiB | CMT {:.1}/{:.1} L{:.1}",
+            s.sys_ram_used_gb,
+            s.sys_ram_total_gb,
+            s.sys_commit_gb,
+            s.sys_commit_limit_gb,
+            (s.sys_commit_limit_gb - s.sys_commit_gb).max(0.0)
+        )
+    } else {
+        format!(
+            "{:.1}/{:.1} GiB | CMT {:.1}",
+            s.sys_ram_used_gb, s.sys_ram_total_gb, s.sys_commit_gb
+        )
+    };
     c.text_sep(val_x, 328, 2, WHITE, &trunc(&ram_line, max_chars));
 }
 
@@ -1002,7 +1115,20 @@ impl Buffers {
     }
 
     fn write(&mut self, snap: &Snapshot) {
-        let picture = paint_hud(snap).pack(self.scale, self.format, self.pitch as usize);
+        self.put(&paint_hud(snap));
+    }
+
+    /// The line of frame rate alone (`LINE_W` x `LINE_H` rows).
+    fn write_line(&mut self, (fps, ms): (f64, f64)) {
+        let mut c = Canvas::new(LINE_W, LINE_H, BG);
+        c.border(0, 0, LINE_W, LINE_H, BORDER);
+        let x = c.text(6, 5, 2, fps_color(fps), &format!("FPS: {fps:.1}"));
+        c.text(x + 12, 5, 2, MUTED, &format!("{ms:.1} MS"));
+        self.put(&c);
+    }
+
+    fn put(&mut self, canvas: &Canvas) {
+        let picture = canvas.pack(self.scale, self.format, self.pitch as usize);
         self.turn = (self.turn + 1) % UPLOADS;
         // SAFETY: a mapped upload buffer of the picture's size, which the card read a second or more ago.
         unsafe { std::ptr::copy_nonoverlapping(picture.as_ptr(), self.uploads[self.turn].1, picture.len()) };
@@ -1023,6 +1149,8 @@ pub(super) struct Panel {
     cpu: CpuMeter,
     last_size: (u32, u32),
     snap: Option<Snapshot>,
+    /// The line's (frame rate, frame time in ms), made twice a second.
+    line: Option<(f64, f64)>,
     changed: bool,
     buffers: Option<Buffers>,
     failed: bool,
@@ -1042,6 +1170,7 @@ impl Panel {
             cpu: CpuMeter::default(),
             last_size: (0, 0),
             snap: None,
+            line: None,
             changed: false,
             buffers: None,
             failed: false,
@@ -1051,13 +1180,22 @@ impl Panel {
     /// A frame was presented; `line`: the counters go back to 0 right behind
     /// this call. (Not shown it asks for the key's state and no more.)
     pub(super) fn frame(&mut self, line: bool) {
-        if pressed() {
-            let next = match mode().load(Ordering::Relaxed) {
-                OFF => COMPACT,
-                COMPACT => DETAIL,
-                _ => OFF,
+        let key = pressed();
+        let want = WANT.swap(NONE, Ordering::Relaxed);
+        if key || want != NONE {
+            let next = if want != NONE {
+                want
+            } else {
+                match mode().load(Ordering::Relaxed) {
+                    OFF => COMPACT,
+                    COMPACT => DETAIL,
+                    LINE => COMPACT,
+                    _ if line_asked() => LINE,
+                    _ => OFF,
+                }
             };
             mode().store(next, Ordering::Relaxed);
+            (self.since, self.last, self.frames) = (Instant::now(), Instant::now(), 0);
             if let Some(snap) = self.snap.as_mut() {
                 snap.detailed = next == DETAIL;
             }
@@ -1068,6 +1206,24 @@ impl Panel {
             return;
         }
         let now = Instant::now();
+        if mode().load(Ordering::Relaxed) == LINE {
+            // Only the frame rate: no counters, memory or core queries.
+            let stale = now - self.last > 2 * EVERY;
+            self.last = now;
+            if stale {
+                (self.since, self.frames) = (now, 0);
+                return;
+            }
+            self.frames += 1;
+            let elapsed = now - self.since;
+            if elapsed >= EVERY {
+                let ms = elapsed.as_secs_f64() * 1e3 / f64::from(self.frames);
+                self.line = Some((1e3 / ms.max(0.001), ms));
+                self.changed = true;
+                (self.since, self.frames) = (now, 0);
+            }
+            return;
+        }
         let dt_ms = (now - self.last).as_secs_f64() * 1e3;
         if self.frames == 0 && now - self.last > 2 * EVERY {
             (self.since, self.last, self.worst, self.before) = (now, now, 0.0, Counters::now());
@@ -1120,7 +1276,7 @@ impl Panel {
         let [buf_bytes, bvh_bytes] = crate::shadow::vram_breakdown();
         let known = rt_bytes + tex_bytes + buf_bytes + bvh_bytes;
         let other = local.map(|s| s.CurrentUsage.saturating_sub(known));
-        let (sys_used, sys_total, sys_commit, _) = system_memory();
+        let (sys_used, sys_total, sys_commit, sys_commit_limit) = system_memory();
         let (gpu_name, dedicated) = gpu_info(host);
         let detailed = mode().load(Ordering::Relaxed) == DETAIL;
 
@@ -1152,6 +1308,7 @@ impl Panel {
             sys_ram_used_gb: gib(sys_used),
             sys_ram_total_gb: gib(sys_total),
             sys_commit_gb: gib(sys_commit),
+            sys_commit_limit_gb: gib(sys_commit_limit),
             history_ms: self.history.iter().copied().collect(),
             detailed,
             tight: is_tight(self.last_size.1),
@@ -1176,9 +1333,11 @@ impl Panel {
         if !shown() || self.failed {
             return;
         }
-        let Some(snap) = self.snap.as_ref() else {
+        let line = mode().load(Ordering::Relaxed) == LINE;
+        let snap = self.snap.as_ref();
+        if line && self.line.is_none() || !line && snap.is_none() {
             return;
-        };
+        }
         let began = Instant::now();
         // Not the title's: the frame recorder leaves it out.
         #[cfg(feature = "diagnostics")]
@@ -1193,13 +1352,23 @@ impl Panel {
         }
         let Some(buffers) = &mut self.buffers else { return };
         if std::mem::take(&mut self.changed) {
-            buffers.write(snap);
+            match (line, self.line, snap) {
+                (true, Some(l), _) => buffers.write_line(l),
+                (false, _, Some(snap)) => buffers.write(snap),
+                _ => {}
+            }
         }
         let (w, h) = size(scale);
-        // The boxes to copy: (first row, rows) in the picture's rows.
-        let compact = (0, BASE_H);
-        let below = (BASE_H + GAP, detail_h(snap.tight));
-        let boxes: &[(u32, u32)] = if snap.detailed { &[compact, below] } else { &[compact] };
+        // The boxes to copy: (first row, rows, columns) in the picture's units.
+        let boxes: Vec<(u32, u32, u32)> = match (line, snap) {
+            (true, _) => vec![(0, LINE_H, LINE_W)],
+            (false, Some(snap)) => {
+                let compact = (0, BASE_H, BASE_W);
+                let below = (BASE_H + GAP, detail_h(snap.tight), BASE_W);
+                if snap.detailed { vec![compact, below] } else { vec![compact] }
+            }
+            _ => return,
+        };
         let list = &list.list;
         // SAFETY: an open list and live resources; the box lies within both.
         unsafe {
@@ -1240,7 +1409,7 @@ impl Panel {
                 Type: D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX,
                 Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 { SubresourceIndex: 0 },
             };
-            for &(first, rows) in boxes {
+            for &(first, rows, cols) in &boxes {
                 let (top, bottom) = (first * scale, ((first + rows) * scale).min(h).min(height));
                 if top >= bottom {
                     continue;
@@ -1249,7 +1418,7 @@ impl Panel {
                     left: 0,
                     top,
                     front: 0,
-                    right: w.min(width),
+                    right: (cols * scale).min(w).min(width),
                     bottom,
                     back: 1,
                 };
@@ -1343,6 +1512,7 @@ mod tests {
             sys_ram_used_gb: 41.2,
             sys_ram_total_gb: 61.4,
             sys_commit_gb: 48.0,
+            sys_commit_limit_gb: 64.0,
             history_ms: vec![28.0, 31.0, 85.0, 32.0],
             detailed: false,
             tight: false,

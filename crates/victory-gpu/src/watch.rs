@@ -1359,6 +1359,37 @@ fn rest() -> std::time::Duration {
 thread_local! {
     /// [`rest`], for what this thread asks.
     static REST_IN_TEST: std::cell::Cell<std::time::Duration> = const { std::cell::Cell::new(std::time::Duration::ZERO) };
+    /// [`hot`], for this thread's faults.
+    static HOT_IN_TEST: std::cell::Cell<std::time::Duration> = const { std::cell::Cell::new(std::time::Duration::ZERO) };
+}
+
+/// How long a block the title writes again and again is left open
+/// (`VICTORY_GUARD_HOT=<milliseconds>`, VIctory-NVIDIA 71fb272; off unless
+/// given): a block that a write fault opens within that time after its last
+/// rest ended rests that long ([`rest`] is the first, short, rest).
+///
+/// In the log of 28/11 (boat) 242 blocks a frame were made read-only and the
+/// guards' lock was waited for 131 times, 34.8 ms a frame, by all threads:
+/// each guarded block the title writes again is a fault and a change of
+/// protection on its thread and one on ours, under that lock. A block that
+/// rests counts as written at every asking, so no write is missed: it is
+/// copied at each refresh that takes it while it rests, with no fault and no
+/// change of protection (more bytes copied; nothing is lost).
+fn hot() -> Option<std::time::Duration> {
+    #[cfg(test)]
+    {
+        let keep = HOT_IN_TEST.get();
+        (!keep.is_zero()).then_some(keep)
+    }
+    #[cfg(not(test))]
+    {
+        static HOT: std::sync::OnceLock<std::time::Duration> = std::sync::OnceLock::new();
+        let keep = *HOT.get_or_init(|| {
+            let ms = std::env::var("VICTORY_GUARD_HOT").ok().and_then(|v| v.trim().parse::<f64>().ok()).filter(|ms| *ms > 0.0);
+            std::time::Duration::from_secs_f64(ms.unwrap_or(0.0).min(1e6) / 1000.0)
+        });
+        (!keep.is_zero()).then_some(keep)
+    }
 }
 
 struct Guards {
@@ -1386,7 +1417,7 @@ struct Guards {
     /// these are looked up.)
     aliased: Blocks,
     /// Blocks opened by a write fault, and when ([`rest`]).
-    opened: std::collections::HashMap<usize, std::time::Instant, std::hash::BuildHasherDefault<PageHash>>,
+    opened: std::collections::HashMap<usize, (std::time::Instant, std::time::Duration), std::hash::BuildHasherDefault<PageHash>>,
 }
 
 impl Guards {
@@ -1396,20 +1427,28 @@ impl Guards {
 
     /// Whether `block` is left open for now: the title has just written it.
     fn rests(&self, block: usize, rest: std::time::Duration) -> bool {
-        !rest.is_zero() && self.opened.get(&block).is_some_and(|at| at.elapsed() < rest)
+        self.opened.get(&block).is_some_and(|&(at, hot)| at.elapsed() < rest.max(hot))
     }
 
     /// A write fault opened `block`.
     fn opened(&mut self, block: usize) {
         const MANY: usize = 1 << 13;
         if self.opened.len() >= MANY {
-            self.opened.retain(|_, at| at.elapsed().as_millis() < 50);
+            self.opened.retain(|_, (at, hot)| at.elapsed() < (*hot).max(std::time::Duration::from_millis(50)));
             if self.opened.len() >= MANY {
                 self.opened.clear();
             }
         }
         put_count(block).store(0, std::sync::atomic::Ordering::Relaxed);
-        self.opened.insert(block, std::time::Instant::now());
+        // Opened again within that time after its last rest: it rests that
+        // long now ([`hot`]).
+        let now = std::time::Instant::now();
+        let hot = hot()
+            .filter(|&keep| {
+                self.opened.get(&block).is_some_and(|&(before, rested)| now.saturating_duration_since(before) < rested.max(rest()) + keep)
+            })
+            .unwrap_or_default();
+        self.opened.insert(block, (now, hot));
     }
 }
 
@@ -2548,6 +2587,10 @@ fn title_memory_changed(at: usize, len: usize) -> std::sync::MutexGuard<'static,
     for block in foreign {
         g.foreign.remove(&block);
     }
+    // What the title wrote again and again there is other memory now ([`hot`]).
+    if hot().is_some() {
+        g.opened.retain(|block, (_, hot)| hot.is_zero() || !range.contains(block));
+    }
     let aliased: Vec<usize> = g.aliased.range(range).collect();
     for block in aliased {
         g.aliased.remove(block);
@@ -3560,6 +3603,29 @@ mod tests {
         assert!(!writable(two) && !writable(one));
         assert_eq!(guard(one, one + BLOCK), Some(Vec::new()));
         drop_views(section, &[one, two], BLOCK);
+    }
+
+    /// A block opened again soon after its last opening rests longer
+    /// (`VICTORY_GUARD_HOT`); the first time it does not.
+    #[test]
+    fn a_block_opened_again_and_again_rests_longer() {
+        const KEEP: std::time::Duration = std::time::Duration::from_millis(300);
+        let block = 0x7ff0_0000_1234usize;
+        HOT_IN_TEST.set(KEEP);
+        let mut g = guards();
+        g.opened.remove(&block);
+        g.opened(block);
+        assert!(!g.rests(block, std::time::Duration::ZERO), "the first opening: no rest of its own");
+        g.opened(block);
+        assert!(g.rests(block, std::time::Duration::ZERO), "opened again at once: it rests");
+        assert_eq!(g.opened[&block].1, KEEP);
+        // Off: the same two openings rest nothing.
+        HOT_IN_TEST.set(std::time::Duration::ZERO);
+        g.opened.remove(&block);
+        g.opened(block);
+        g.opened(block);
+        assert!(!g.rests(block, std::time::Duration::ZERO));
+        g.opened.remove(&block);
     }
 
     /// What is put in beside a guard is told at every view, once, and the

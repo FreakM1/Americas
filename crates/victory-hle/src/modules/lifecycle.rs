@@ -96,6 +96,149 @@ pub extern "system" fn UnregisterAppConstrainedChangeNotification(registration: 
 /// The window procedure a title window had before ours.
 const TITLE_PROC: PCWSTR = w!("victory.wndproc");
 
+/// Fullscreen, the English keyboard and the mouse capture are asked for
+/// (`=1`); left unset, the window and input stay as before. The names are
+/// the VIctory-NVIDIA repository's.
+fn enabled(name: &str) -> bool {
+    std::env::var_os(name).is_some_and(|v| v == "1")
+}
+
+/// `VICTORY_FULLSCREEN=1`: a borderless window over the whole primary
+/// screen (`VICTORY_FULLSCREEN_RES=WIDTHxHEIGHT` for another size, from the
+/// top left corner). The swap chain stretches to it as it does to any size.
+fn fullscreen(hwnd: HWND) {
+    if !enabled("VICTORY_FULLSCREEN") {
+        return;
+    }
+    // SAFETY: this thread owns the newly created top-level window.
+    unsafe {
+        let (width, height) = std::env::var("VICTORY_FULLSCREEN_RES")
+            .ok()
+            .as_deref()
+            .and_then(parse_window_limit)
+            .unwrap_or_else(|| (wm::GetSystemMetrics(wm::SM_CXSCREEN), wm::GetSystemMetrics(wm::SM_CYSCREEN)));
+        let style = wm::GetWindowLongW(hwnd, wm::GWL_STYLE) as u32;
+        let ex = wm::GetWindowLongW(hwnd, wm::GWL_EXSTYLE) as u32;
+        wm::SetWindowLongW(hwnd, wm::GWL_STYLE, ((style & !wm::WS_OVERLAPPEDWINDOW) | wm::WS_POPUP) as i32);
+        wm::SetWindowLongW(
+            hwnd,
+            wm::GWL_EXSTYLE,
+            (ex & !(wm::WS_EX_CLIENTEDGE | wm::WS_EX_WINDOWEDGE | wm::WS_EX_DLGMODALFRAME | wm::WS_EX_STATICEDGE)) as i32,
+        );
+        wm::SetWindowPos(
+            hwnd,
+            std::ptr::null_mut(),
+            0,
+            0,
+            width,
+            height,
+            wm::SWP_FRAMECHANGED | wm::SWP_NOZORDER | wm::SWP_NOACTIVATE,
+        );
+    }
+}
+
+/// `VICTORY_IME_ENGLISH=1`: the window's thread uses the en-US keyboard
+/// layout (when it is installed), at creation and each time the window gets
+/// the focus, so an IME or another layout does not turn the title's keys into
+/// other characters.
+fn english_input() {
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse as kb;
+    if !enabled("VICTORY_IME_ENGLISH") {
+        return;
+    }
+    // SAFETY: enumerate loaded layouts; activate only on the window's thread.
+    unsafe {
+        static ENGLISH: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+        let layout = *ENGLISH.get_or_init(|| {
+            let mut layouts = vec![std::ptr::null_mut(); kb::GetKeyboardLayoutList(0, std::ptr::null_mut()).max(0) as usize];
+            let count = kb::GetKeyboardLayoutList(layouts.len() as i32, layouts.as_mut_ptr()).max(0) as usize;
+            let found = layouts.iter().take(count).find(|&&h| h as usize & 0xffff_ffff == 0x0409_0409).copied();
+            if found.is_none() {
+                tracing::warn!("en-US keyboard layout unavailable; keeping the current input language");
+            }
+            found.unwrap_or(std::ptr::null_mut()) as usize
+        });
+        if layout != 0 {
+            kb::ActivateKeyboardLayout(layout as kb::HKL, 0);
+        }
+    }
+}
+
+/// The window whose client area holds the cursor (`VICTORY_MOUSE_CAPTURE`).
+static CAPTURED: std::sync::atomic::AtomicUsize = AtomicUsize::new(0);
+
+/// `VICTORY_MOUSE_CAPTURE=1`: while the title's window is the foreground
+/// window the cursor cannot leave its client area (`ClipCursor`); released
+/// when it loses the focus, is minimised or is destroyed. Only the clip: the
+/// mouse as the right stick (hiding the cursor, recentring it, the F4 toggle)
+/// stays what `gameinput` does; the repository's own delta source is not
+/// used here, as `gameinput` has the mouse already.
+fn capture_mouse(hwnd: HWND, active: bool) {
+    use windows_sys::Win32::Foundation::POINT;
+    use windows_sys::Win32::Graphics::Gdi::ClientToScreen;
+    if !enabled("VICTORY_MOUSE_CAPTURE") {
+        return;
+    }
+    // The F1 menu frees the cursor: no clip while it is open (`menu_moved` takes it again).
+    if active && victory_gpu::SETTINGS_MENU_OPEN.load(Ordering::Relaxed) {
+        return;
+    }
+    // SAFETY: runs on the window's thread; local geometry only.
+    unsafe {
+        if !wm::GetParent(hwnd).is_null() {
+            return;
+        }
+        let active = active && wm::GetForegroundWindow() == hwnd && wm::IsIconic(hwnd) == 0;
+        if !active {
+            if CAPTURED.compare_exchange(hwnd as usize, 0, Ordering::SeqCst, Ordering::SeqCst).is_ok() {
+                wm::ClipCursor(std::ptr::null());
+            }
+            return;
+        }
+        let owner = CAPTURED.load(Ordering::SeqCst);
+        if owner != 0 && owner != hwnd as usize {
+            return;
+        }
+        let (mut area, mut origin) = (RECT::default(), POINT { x: 0, y: 0 });
+        if wm::GetClientRect(hwnd, &mut area) == 0
+            || ClientToScreen(hwnd, &mut origin) == 0
+            || area.right <= 0
+            || area.bottom <= 0
+        {
+            return;
+        }
+        let clip = RECT {
+            left: origin.x,
+            top: origin.y,
+            right: origin.x + area.right,
+            bottom: origin.y + area.bottom,
+        };
+        if wm::ClipCursor(&clip) != 0 {
+            CAPTURED.store(hwnd as usize, Ordering::SeqCst);
+        }
+    }
+}
+
+/// The F1 menu opened (`open`) or closed: the cursor clip of `VICTORY_MOUSE_CAPTURE` is let go
+/// while it is open, and put on the window again when it closes. Called from the input poll;
+/// nothing happens unless the capture is on and has a window.
+pub(crate) fn menu_moved(open: bool) {
+    static WAS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    if WAS.swap(open, Ordering::Relaxed) == open {
+        return;
+    }
+    let window = CAPTURED.load(Ordering::SeqCst);
+    if window == 0 {
+        return;
+    }
+    if open {
+        // SAFETY: lifts the clip this process put; no pointer.
+        unsafe { wm::ClipCursor(std::ptr::null()) };
+    } else {
+        capture_mouse(window as HWND, true);
+    }
+}
+
 pub extern "system" fn CreateWindowExW(
     ex_style: u32,
     class: PCWSTR,
@@ -237,6 +380,11 @@ fn hook(hwnd: HWND) {
         let title = wm::GetWindowLongPtrW(hwnd, wm::GWLP_WNDPROC);
         wm::SetPropW(hwnd, TITLE_PROC, title as *mut c_void);
         wm::SetWindowLongPtrW(hwnd, wm::GWLP_WNDPROC, window_proc as *const () as isize);
+        if wm::GetParent(hwnd).is_null() {
+            fullscreen(hwnd);
+            english_input();
+            capture_mouse(hwnd, true);
+        }
     }
 }
 
@@ -246,6 +394,15 @@ extern "system" fn window_proc(
     wparam: WPARAM,
     lparam: LPARAM,
 ) -> LRESULT {
+    if message == wm::WM_SETFOCUS {
+        english_input();
+    }
+    match message {
+        wm::WM_KILLFOCUS | wm::WM_NCDESTROY => capture_mouse(hwnd, false),
+        wm::WM_ACTIVATE => capture_mouse(hwnd, wparam & 0xffff != wm::WA_INACTIVE as usize),
+        wm::WM_SETFOCUS | wm::WM_MOVE | wm::WM_SIZE => capture_mouse(hwnd, true),
+        _ => {}
+    }
     // A user close (close button, Alt+F4, window or taskbar menu); a
     // console title never sees one, nor a WM_CLOSE from it.
     if message == wm::WM_SYSCOMMAND && wparam & 0xFFF0 == wm::SC_CLOSE as usize {

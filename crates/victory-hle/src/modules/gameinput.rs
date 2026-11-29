@@ -197,6 +197,7 @@ fn key_vks(name: &str) -> Option<Vec<u8>> {
         "INSERT" => one(0x2D),
         "DELETE" => one(0x2E),
         k if k.len() == 1 && k.as_bytes()[0].is_ascii_alphanumeric() => one(k.as_bytes()[0]),
+        k if k.starts_with("0X") => u8::from_str_radix(&k[2..], 16).ok().filter(|vk| *vk != 0).and_then(one),
         k if k.starts_with('F') => {
             let n: u8 = k[1..].parse().ok()?;
             (1..=12).contains(&n).then(|| vec![0x6F + n])
@@ -280,9 +281,25 @@ impl Bindings {
 }
 
 /// The bindings: the defaults, then the file `VICTORY_INPUT_CONFIG` names, or
-/// `%LOCALAPPDATA%\VIctory\input.ini` if there is one. Read once.
+/// `%LOCALAPPDATA%\VIctory\input.ini` if there is one. Read at the first use and again each time
+/// the F1 menu's KEY BINDINGS changes the file (`victory_gpu::INPUT_BINDINGS_CHANGED`); an
+/// earlier reading is kept (a few hundred bytes) rather than freed under a poll that holds it.
 fn bindings() -> &'static Bindings {
-    static BINDINGS: LazyLock<Bindings> = LazyLock::new(|| {
+    static CURRENT: Mutex<Option<(u32, &'static Bindings)>> = Mutex::new(None);
+    let generation = victory_gpu::INPUT_BINDINGS_CHANGED.load(Ordering::Relaxed);
+    let mut current = CURRENT.lock().unwrap_or_else(PoisonError::into_inner);
+    match *current {
+        Some((read, bindings)) if read == generation => bindings,
+        _ => {
+            let bindings: &'static Bindings = Box::leak(Box::new(read_bindings()));
+            *current = Some((generation, bindings));
+            bindings
+        }
+    }
+}
+
+fn read_bindings() -> Bindings {
+    {
         #[allow(unused_mut)]
         let mut bindings = Bindings::defaults();
         #[cfg(not(test))]
@@ -303,8 +320,7 @@ fn bindings() -> &'static Bindings {
         #[cfg(test)]
         let _ = PathBuf::new();
         bindings
-    });
-    &BINDINGS
+    }
 }
 
 /// A gamepad reading: triggers 0 to 1, sticks -1 to 1 (up positive).
@@ -1507,7 +1523,9 @@ mod host {
 
         fn keys(&mut self) -> Vec<KeyState> {
             let mut down = scripted();
-            if focused() {
+            // The F1 menu is open, or the menu turned MOUSE AND KEYBOARD off: this PC's keys do
+            // not reach the title (a pad and the scripted keys still do).
+            if focused() && keyboard_for_title() {
                 // Left/right modifier keys only, as devices report them; no
                 // mouse buttons (below 0x08).
                 let held: Vec<u8> = (0x08..=0xFE_u8)
@@ -1545,7 +1563,11 @@ mod host {
         /// off and on.
         fn mouse(&mut self) -> MouseState {
             let settings = &bindings().mouse;
-            if !focused() {
+            // The F1 menu frees the cursor: the title sees no mouse while it is open, and a
+            // mouse capture (ClipCursor) is let go and taken again when it closes.
+            let menu = victory_gpu::SETTINGS_MENU_OPEN.load(Ordering::Relaxed);
+            super::super::lifecycle::menu_moved(menu);
+            if !focused() || menu || !victory_gpu::mnk_on() {
                 self.centred = false;
                 self.smooth = (0.0, 0.0);
                 self.show_cursor();
@@ -1642,6 +1664,11 @@ mod host {
             .filter(|&&(from, to, _)| (from..to).contains(&now))
             .map(|&(_, _, vk)| vk)
             .collect()
+    }
+
+    /// This PC's keys go to the title: not while the F1 menu is open, nor with MOUSE AND KEYBOARD off.
+    fn keyboard_for_title() -> bool {
+        !victory_gpu::SETTINGS_MENU_OPEN.load(Ordering::Relaxed) && victory_gpu::mnk_on()
     }
 
     /// The foreground window is one of ours (the title's or our fallback).
@@ -1985,6 +2012,10 @@ mod tests {
         assert_eq!(key_vks("shift"), Some(vec![0xA0, 0xA1]));
         assert_eq!(key_vks("F12"), Some(vec![0x7B]));
         assert_eq!(key_vks("F13"), None);
+        // Hexadecimal virtual key codes (a key that has no name), but not 0 or past 0xFF.
+        assert_eq!(key_vks("0xA2"), Some(vec![0xA2]));
+        assert_eq!(key_vks("0x00"), None);
+        assert_eq!(key_vks("0x1FF"), None);
     }
 
     #[test]

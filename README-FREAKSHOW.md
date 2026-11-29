@@ -17,18 +17,53 @@ base game files (the folder with `game_scarlett_master.exe`).
    Never move the folder out of the game folder; the game folder is always the parent of this one.
 
 ## The start screen
-- On first start the settings window opens: pick a preset (Max FPS / Balanced / Quality) or tune individual options,
+- On first start the settings window opens: pick a preset (VERY LOW / LOW / MEDIUM / HIGH / VERY HIGH, or CUSTOM for your own mix) or tune individual options,
   then press **Play**. Closing the window without Play starts nothing.
 - If you tick "do not show on start", the next starts show `Starting... press C within 3 seconds to open the settings`.
   Press **C** to reopen the screen; otherwise the game starts.
 - To reopen it any time: `Freak-Settings.cmd`, or `Play-Freak.cmd config`.
 - Your choices live in `config\launcher-state.ini` and `config\launcher-env.cmd` (generated; do not edit).
   Anything missing falls back to the defaults inside `Play-Freak.cmd`.
+- **Hidden console (default):** the black console window is hidden from the very first moment (`Play-Freak.cmd` relaunches itself
+  window-less before the start screen opens). Everything you need is in the start screen; errors show message boxes (including the
+  last game log lines if the game fails to start). Untick *Hide console window* if you want to see the console. `Freak-Settings.cmd`
+  always shows it. The `GTA 6.lnk` shortcut runs minimized so the console does not flash.
+- **One instance at a time:** a second start while Freakshow is starting shows "Freakshow is already starting (preparing shaders). Please wait."
+  and exits (lock file `logs\play.lock`, ignored when its process no longer exists).
 - Mouse aiming values are written to `%LOCALAPPDATA%\VIctory\input.ini` (defaults in `config\input.default.ini`).
+
+## The in-game F1 menu (and how it relates to the start screen)
+Press **F1** in the game (window in front) for the **SETTINGS** menu: Up/Down pick a row, Left/Right (or Enter) change it, F1 or Esc closes.
+While it is open the game sees no keyboard and no mouse from the PC (a pad still works) and the cursor is free; closed, it costs nothing
+per frame. Rows that need an emulator feature this project does not have yet (DLSS, FRAME GENERATION, FRAME GEN TYPE, MFG UNLOCKER,
+DLSS MODEL) are listed in grey with **NOT IMPLEMENTED** and never change or save anything. A row marked LIVE (FPS AT THE TOP, STATS PANEL (F3),
+MOUSE AND KEYBOARD) applies at once; every other change shows `*` and applies at the next start.
+- **The F1 menu and the start screen are two views of the same 20 settings (round 8).** Each F1 choice is saved at once in
+  `%LOCALAPPDATA%\VIctory\menu-settings.txt` (`KEY=value`, an empty value removes the variable) and the emulator applies that file OVER
+  `launcher-env.cmd` at every start, so the game's values = `launcher-env.cmd` + the file. The start screen keeps the two equal:
+  - **Opening the window** reads the file and shows the values the game will use (rows taken from the F1 menu carry the mark *from in-game menu*
+    and a tooltip; the preset that lights up is recomputed, CUSTOM when the values match none). While the window stays open
+    (`Freak-Settings.cmd`) it re-reads the file when it changes or when the window gets focus.
+  - **PLAY** writes all 20 keys into `menu-settings.txt` (comments and the order of the lines already there are kept; the previous file is copied to
+    `menu-settings.<seconds>.bak` when something changes), so the F1 menu shows exactly what the window showed. Choosing a preset changes these
+    values too (they are written at PLAY).
+  - **Use window values** (PLAY tab, shown when rows came from the F1 menu) puts those rows back to what the window had saved; the F1 tab's
+    **RESET IN-GAME OVERRIDES (N SAVED)** moves the file aside (`.bak`, nothing deleted) and does the same.
+  - The window's **F1 MENU** tab lists the 22 lines of the F1 menu with the same labels, values and order (grey: NOT IMPLEMENTED), **KEY BINDINGS (MOUSE AND KEYBOARD)** and **RESET IN-GAME OVERRIDES**.
+- **KEY BINDINGS (MOUSE AND KEYBOARD)** edits `%LOCALAPPDATA%\VIctory\input.ini` (the stand-in pad's keys; used at once). The start screen's mouse
+  dialog also writes the `Mouse...` lines of that file when you press PLAY, so a sensitivity set in the game is replaced by the start screen's.
+- Menu ported from the VIctory-NVIDIA repository's F1 menu (trustno1-coder/VIctory-NVIDIA, GPL-3.0-or-later): `menu.rs` and `font.rs` of
+  `crates/victory-gpu/src/host/`, with this project's rows and file. Details: `docs-rodada7.md`.
 
 ## First start is slow
 The game's shaders are translated on first use and cached in `%LOCALAPPDATA%\VIctory\cache-pareto`. Before the game
-opens, a warm-up progress bar prepares them (any key skips it; it resumes next time). Changing some options
+opens, the warm-up prepares them. After **Play** the start screen stays open and shows a **Preparing shaders** progress bar
+(percentage, "X of N pipelines", elapsed and estimated time). **Cancel** stops the warm-up and does not start the game;
+**Skip warm-up** asks "Are you sure?" (default No) and, on Yes, stops the warm-up and starts the game anyway (it may stutter
+until the shaders are prepared). When it ends, "Starting the game..." shows and the window closes. If the cache ends incomplete
+or the warm-up fails, the same window says so and offers **Start anyway** / **Close**. The warm-up resumes where it stopped next time;
+with a cache that is already complete the bar fills at once. Turn it off for good with the option **Warm up shaders before playing**
+(`AQUECER`, on by default). Progress is also written to `logs\aquecimento.log`. Changing some options
 (marked in the start screen) rebuilds the shader cache again. Expect a long first start, then fast ones.
 
 ## PC keyboard/mouse button icons (optional)
@@ -36,7 +71,8 @@ Option "Button prompts = PC" makes the game show keyboard/mouse icons instead of
 - Done with a mirror of the game folder at `pc-buttons\mirror\`: hardlinks and junctions to your files (no 150 GB copy,
   same drive) with only `data.rpf` (and `data\ttdb\ui\platform.ttpf`) replaced. Your original game files are not modified.
 - The modified `data.rpf` (~460 MB) **is game data and is NOT distributed**. `tools\Build-PcButtons.cmd` generates it from
-  *your own* `data.rpf` with the iconicpink-blue mod tools in `pc-buttons\mod\` (plain Python 3, hash-checked, minutes)
+  *your own* `data.rpf` with the iconicpink-blue mod tools (preferred source: the full mod folder `iconicpink-blue\` next to
+  `Play-Freak.cmd`; fallback: `pc-buttons\mod\`; plain Python 3, hash-checked, minutes)
   and caches it in `pc-buttons\out\`. `Play-Freak.cmd` calls the builder automatically; it is safe to run again.
 - It is built **only** when the option is set to PC buttons. With Xbox buttons (the default) the mirror is never built, touched or used:
   the game runs from the original folder.
@@ -49,9 +85,13 @@ Option "Button prompts = PC" makes the game show keyboard/mouse icons instead of
 - If anything fails (no Python, not NTFS, no space, no permission for links, incomplete mirror...) the game starts with the original
   folder and Xbox prompts, with a warning. With the hidden console you get a self-closing pop-up (it never blocks the game) and the
   details go to `logs\pc-buttons.log` (the warning is also the first line of `logs\ultimo.log`).
-- Check without changing anything: `tools\Build-PcButtons.cmd -DryRun` (or `FREAK_DRYRUN=1`).- Before giving this folder to someone else **delete `pc-buttons\out\` and `pc-buttons\mirror\`**: on the author's PC `out\`
-  holds a private copy of the modified data.rpf (hardlinked from `Documents\iconicpink-out`) and `mirror\` has
-  absolute junctions that only work on that PC.
+- Check without changing anything: `tools\Build-PcButtons.cmd -DryRun` (or `FREAK_DRYRUN=1`).
+- If you move the game folder (with `freakshow` inside), the mirror's junctions would point to the old place. The builder detects
+  this and re-points only those links on the next run (hardlinks stay valid on the same drive; game files and `pc-buttons\out\`
+  are never touched). Moving to another drive needs a new mirror (hardlinks cannot cross drives).
+- Before giving this folder to someone else **delete `iconicpink-blue\`, `pc-buttons\out\` and `pc-buttons\mirror\`**: on the
+  author's PC `out\` holds a private copy of the modified data.rpf (hardlinked from `Documents\iconicpink-out`) and `mirror\`
+  has absolute junctions that only work on that PC.
 
 ## Reporting a problem
 Send `logs\ultimo.log` (last run) and, if relevant, `logs\anterior.log` and `logs\config.txt` (the settings used).
@@ -73,7 +113,7 @@ Debug switches for `Play-Freak.cmd`: `FREAK_DRYRUN=1` (print runner/game folder 
 
 ## License
 The emulator code is GPL-3.0-or-later (see `LICENSE`). Game files are not included and not licensed by this package.
-The PC icon tools in `pc-buttons\mod\` are **third-party code** from the iconicpink-blue mod. No license file or license text came with them, so their terms are unknown: they are not covered by this package's GPL, and you should check with the mod author before redistributing this folder. This package never includes game data: `pc-buttons\out\` and `pc-buttons\mirror\` are generated from your own game files and must not be shared.
+The PC icon tools in `iconicpink-blue\` (or `pc-buttons\mod\`) are **third-party code** from the iconicpink-blue mod. The full mod folder (README, DESIGN.md, docs, tools, windows) contains no LICENSE file and no license, copyright or terms-of-use text anywhere, so its terms are unknown (no permission to redistribute or modify is granted): it is not covered by this package's GPL, it is git-ignored, and you should check with the mod author before redistributing this folder. Its README only states that no game files are in it and that you need your own copy of the game. This package never includes game data: `pc-buttons\out\` and `pc-buttons\mirror\` are generated from your own game files and must not be shared.
 
 
 ## Source repository notes
@@ -81,7 +121,8 @@ The PC icon tools in `pc-buttons\mod\` are **third-party code** from the iconicp
   (`game_scarlett_master.exe`, `*.rpf`, dump metadata) or anything derived from it. You must supply your own legally obtained copy.
 - No compiled binaries are committed. Build `bin\freak-play.exe` yourself with `tools\Build-Native.cmd`
   (Rust toolchain pinned in `rust-toolchain.toml`).
-- `pc-buttons\mod\` (the iconicpink-blue mod tools) is third-party code with unknown licence and is **not** included.
-  Obtain it from its author and place it in `pc-buttons\mod\` if you want the optional PC button icons.
+- `iconicpink-blue\` and `pc-buttons\mod\` (the iconicpink-blue mod) are third-party code with unknown licence and are **not** included.
+  Obtain it from its author and place the mod folder at `iconicpink-blue\` (or its `tools\` and `docs\` in `pc-buttons\mod\`)
+  if you want the optional PC button icons.
 - The launcher artwork (`launcher\assets\`) is not included either; the launcher works without it.
 - Licence: GPL-3.0-or-later (`LICENSE`).

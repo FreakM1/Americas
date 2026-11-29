@@ -1,0 +1,138 @@
+{
+ "version": 1,
+ "note": "Options of the fourth loop (docs-loop4.md). Same schema as options-loop3.json. Defaults off. The launcher must load this file (Freak-Launcher.ps1 is not edited here). All four need a rebuilt freak-play.exe (the code is not in bin\\ yet). None changes the shader cache.",
+ "options": [
+  {
+   "id": "drop_why",
+   "tab": "performance",
+   "group": "advanced",
+   "suggested_group": "advanced",
+   "hardware": "any",
+   "label": "Count drops by reason (F3 detail page)",
+   "help": "What it does: the F3 detail page's last line (the switches line) shows why draws and dispatches were dropped each frame: RT = stages of the ray-tracing structure builder while ray tracing is off, OUT = pipelines left out on purpose (ray-tracing resolve and ray activation shaders, VICTORY_LEAVE_OUT), MK = host pipeline still being made, NO = pipeline refused (a shader that does not translate), OT = other (could not bind). Gain: none by itself; it tells whether a high DROP in the panel is by design (RT/OUT) or a real loss (MK/NO/OT). Cost: one atomic add per dropped draw, only when on. Risk: very low. Needs the rebuilt freak-play.exe (loop 4 code).",
+   "kind": "toggle",
+   "name": "VICTORY_DROP_WHY",
+   "default": "",
+   "values": [
+    {
+     "value": "",
+     "label": "Off (default)"
+    },
+    {
+     "value": "1",
+     "label": "On"
+    }
+   ],
+   "presets": {
+    "low": "",
+    "medium": "",
+    "high": ""
+   },
+   "effect": "stability",
+   "risk": "safe",
+   "level": "advanced",
+   "requires": "",
+   "shader_cache": false
+  },
+  {
+   "id": "panel_commit",
+   "tab": "performance",
+   "group": "advanced",
+   "suggested_group": "advanced",
+   "hardware": "any",
+   "label": "Show the commit limit in the panel",
+   "help": "What it does: the RAM line of the F3 panel reads 'CMT used/limit Lleft' (GiB: Windows commit charge, commit limit, and what is left to commit) instead of only the charge. The 'left' number is the one that throttles texture uploads when it is under 1.5 GiB (VICTORY_COMMIT_CRITICAL_MB). Gain: none; diagnostic. Risk: none. Needs the rebuilt freak-play.exe (loop 4 code).",
+   "kind": "toggle",
+   "name": "VICTORY_PANEL_COMMIT",
+   "default": "",
+   "values": [
+    {
+     "value": "",
+     "label": "Off (default)"
+    },
+    {
+     "value": "1",
+     "label": "On"
+    }
+   ],
+   "presets": {
+    "low": "",
+    "medium": "",
+    "high": ""
+   },
+   "effect": "stability",
+   "risk": "safe",
+   "level": "advanced",
+   "requires": "",
+   "shader_cache": false
+  },
+  {
+   "id": "commit_adapt",
+   "tab": "performance",
+   "group": "advanced",
+   "suggested_group": "advanced",
+   "hardware": "any",
+   "label": "Adaptive texture prefetch under commit pressure",
+   "help": "What it does: today, with less than 1.5 GiB of commit left (F3 CMT near the limit), texture prefetch is held to 16 MB a frame whatever is left, and idle upload blocks are returned every second. With this on the cap is a ramp: 16 MB at 512 MiB left up to 64 MB (On) or the number of MB chosen at 1.5 GiB left, and one idle upload block is kept while 768 MiB or more is left. Gain: surfaces and clothes load up to 4 times faster at 7-10 fps when the commit is tight but not exhausted; no change when commit is plentiful. Risk: medium: more uploads while commit is short; if the game closes with an out-of-memory error, turn it off (the real fix is a larger Windows page file). Needs the rebuilt freak-play.exe (loop 4 code). Use with VICTORY_PANEL_COMMIT=1 to watch the left-to-commit number.",
+   "kind": "choice",
+   "name": "VICTORY_COMMIT_ADAPT",
+   "default": "",
+   "values": [
+    {
+     "value": "",
+     "label": "Off (default)"
+    },
+    {
+     "value": "1",
+     "label": "On (up to 64 MB a frame)"
+    },
+    {
+     "value": "96",
+     "label": "On (up to 96 MB a frame)"
+    }
+   ],
+   "presets": {
+    "low": "",
+    "medium": "",
+    "high": ""
+   },
+   "effect": "memory",
+   "risk": "experimental",
+   "level": "advanced",
+   "requires": "",
+   "shader_cache": false
+  },
+  {
+   "id": "ambient_tidy",
+   "tab": "performance",
+   "group": "advanced",
+   "suggested_group": "advanced",
+   "hardware": "any",
+   "label": "Cut the white sparks without raising the light",
+   "help": "What it does: with the light estimate OFF and ray tracing off, the title's screen probes leave tiles of old memory in the indirect light: white sparks and snow on walls, and black walls indoors. This runs the light estimate's passes but only to LIMIT what the title left to what the room could send (it does not brighten anything). The walls stay as dark as the title leaves them. For brighter rooms use the light estimate itself (VICTORY_AMBIENT=0.8), which also removes the sparks. Gain: image (noise). Cost: the same passes as the light estimate, so about the same GPU time (not measured). Risk: low-medium; the shader of the pass changed by one line (if it ever failed to compile all stand-ins stop and the picture is the title's own). Needs the rebuilt freak-play.exe (loop 4 code). No effect when the light estimate is on.",
+   "kind": "toggle",
+   "name": "VICTORY_AMBIENT_TIDY",
+   "default": "",
+   "values": [
+    {
+     "value": "",
+     "label": "Off (default)"
+    },
+    {
+     "value": "1",
+     "label": "On"
+    }
+   ],
+   "presets": {
+    "low": "",
+    "medium": "",
+    "high": ""
+   },
+   "effect": "quality",
+   "risk": "experimental",
+   "level": "advanced",
+   "requires": "",
+   "shader_cache": false
+  }
+ ]
+}

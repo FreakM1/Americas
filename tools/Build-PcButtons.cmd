@@ -7,8 +7,11 @@ rem same NTFS volume as the game) where ONLY data.rpf (keyboard/mouse icons) and
 rem data\ttdb\ui\platform.ttpf are replaced. Your original game files are never modified.
 rem
 rem The modified data.rpf is game data, so it is NOT shipped. It is generated from YOUR own
-rem data.rpf with the iconicpink-blue mod tools (pc-buttons\mod, plain Python 3, takes minutes)
-rem and cached in pc-buttons\out\ (with out\data.rpf.src = which game file it was made from).
+rem data.rpf with the iconicpink-blue mod tools (preferred: ROOT\iconicpink-blue; fallback:
+rem pc-buttons\mod; plain Python 3, takes minutes) and cached in pc-buttons\out\ (with
+rem out\data.rpf.src = which game file it was made from).
+rem If the freakshow folder (or the game) was moved, junctions in the mirror that point to the old
+rem place are detected and re-pointed (links only; game files and pc-buttons\out are never touched).
 rem Safe to run again and safe to interrupt: it only fills in what is missing, and the marker
 rem file mirror\.ready is written LAST. Nothing is downloaded and nothing of the game is deleted.
 rem
@@ -72,6 +75,22 @@ function Fail($m) {
     Notify ('PC button icons could not be prepared:' + [Environment]::NewLine + $m + [Environment]::NewLine + [Environment]::NewLine + 'The game starts with Xbox buttons. Details: logs\pc-buttons.log') 60 16
     exit 1
 }
+function Get-StaleJunctions($mdir, $gdir) {
+    # junctions inside the mirror (recursing only into real folders) that do not point to the matching
+    # folder of the CURRENT game folder: moved/removed target, or no such folder in the game any more.
+    foreach ($i in @(Get-ChildItem -LiteralPath $mdir -Force -ErrorAction SilentlyContinue)) {
+        if ($i.Name.StartsWith('.') -or -not $i.PSIsContainer) { continue }
+        $g = Join-Path $gdir $i.Name
+        if ($i.LinkType -eq 'Junction') {
+            $t = [string]@($i.Target)[0]
+            $gOk = Test-Path -LiteralPath $g -PathType Container
+            $tOk = [bool]$t -and (Test-Path -LiteralPath $t -PathType Container)
+            if ((-not $gOk) -or (-not $tOk) -or ($t.TrimEnd('\') -ine $g.TrimEnd('\'))) { $i.FullName }
+        } elseif (-not ($i.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+            if (Test-Path -LiteralPath $g -PathType Container) { Get-StaleJunctions $i.FullName $g }
+        }
+    }
+}
 function Same-File($a, $b) { ($a.Length -eq $b.Length) -and ($a.LastWriteTimeUtc.Ticks -eq $b.LastWriteTimeUtc.Ticks) }
 function Remove-LinkOnly($p) {
     # removes ONE file link or ONE junction (never follows a junction, never recursive)
@@ -124,6 +143,8 @@ try {
             if (-not (Test-Path -LiteralPath $mi)) { return ('mirror file missing: ' + $k) }
             if (-not (Same-File (Get-Item -LiteralPath $mi) (Get-Item -LiteralPath $swaps[$k]))) { return ('mirror file is not the cached modified one: ' + $k) }
         }
+        $stale = @(Get-StaleJunctions $mirror $game)
+        if ($stale.Count -gt 0) { return ('STALE-LINKS: ' + $stale.Count + ' junction(s) in the mirror point to a moved or missing place (for example ' + $stale[0].Substring($mirror.Length).TrimStart('\') + ')') }
         foreach ($item in Get-ChildItem -LiteralPath $game -Force) {
             if ($item.Name -eq $mark -or $item.Name -eq '.ready' -or $item.Name.StartsWith('.')) { continue }
             $dst = Join-Path $mirror $item.Name
@@ -146,6 +167,26 @@ try {
         return ''
     }
     $why = Test-MirrorReady
+    if ($why -like 'STALE-LINKS*') {
+        # the folder was moved: re-point ONLY the junctions (a junction is removed as a link, never followed;
+        # hardlinks stay valid on the same volume; game files, pc-buttons\out and .ready are not touched)
+        $stale = @(Get-StaleJunctions $mirror $game)
+        Say ('PC buttons: ' + $stale.Count + ' mirror junction(s) point to a place that moved or no longer exists' + $(if ($dry) { ' (dry run: would re-point them).' } else { ': re-pointing them (links only).' })) 'Yellow'
+        if (-not $dry) {
+            foreach ($p in $stale) {
+                if (-not $p.StartsWith($mirror + '\', [StringComparison]::OrdinalIgnoreCase)) { continue }   # never outside the mirror
+                $li = Get-Item -LiteralPath $p -Force -ErrorAction SilentlyContinue
+                if (-not $li -or $li.LinkType -ne 'Junction') { continue }
+                [IO.Directory]::Delete($p, $false)
+                $g = Join-Path $game $p.Substring($mirror.Length + 1)
+                if ((Test-Path -LiteralPath $g -PathType Container) -and ($g.TrimEnd('\') -ine $root)) {
+                    New-Item -ItemType Junction -Path $p -Target $g | Out-Null
+                    LogOnly ('  re-pointed junction: ' + $p + ' -> ' + $g)
+                } else { LogOnly ('  removed orphan junction (no such folder in the game): ' + $p) }
+            }
+            $why = Test-MirrorReady
+        } else { Say 'PC buttons: DRY RUN - stopping here (nothing written).'; exit 0 }
+    }
     if (-not $why) {
         Say 'PC buttons: mirror already built and up to date (nothing rebuilt).'
         if ($script:missingDirs.Count -gt 0) { Say ('  note: folders of the game folder not present in the mirror (not game data, ignored): ' + ($script:missingDirs -join ', ')) }
@@ -200,7 +241,6 @@ try {
         if ($legacy -and -not $dry) { Set-Content -LiteralPath $meta -Value @("srclen=$($orig.Length)", "srcsha256=$sha", "outlen=$($orig.Length)", "ttpfsrclen=$ttpfLen") -Encoding ASCII }
     } else {
         $regen = $true
-        $modRoot = Join-Path $pb 'mod'
         $expected = @{
             'preparar.py'     = 'DB2EBB8C3582C7DCF363E2BC19B06F600953A6EB269370C0A77122B78F98949C'
             'rpf9_garimpo.py' = 'DE6FE8472B363B028CC5C6EBB02B7E04944180699E7A50E87E9FF13B41D5796D'
@@ -213,11 +253,26 @@ try {
             'ttpf.py'         = '4FE3A04770B5D428F26E37385F60317B3988B9EBE65FCF71AFA3517FD6AB58BE'
             'detile.py'       = 'A8881557E8DF4C6E4F14CC8BE3BE674CA2E7727E47B9108C34517577353E9582'
         }
-        foreach ($k in $expected.Keys) {
-            $p = Join-Path $modRoot ('tools\' + $k)
-            if (-not (Test-Path -LiteralPath $p)) { Fail ('missing mod file pc-buttons\mod\tools\' + $k) }
-            if ((Get-FileHash -LiteralPath $p -Algorithm SHA256).Hash -ne $expected[$k]) { Fail ('mod file changed since review: ' + $k + '. Nothing was run.') }
+        # mod source: the full mod folder ROOT\iconicpink-blue is preferred, pc-buttons\mod is the fallback.
+        # A candidate is used only if every expected file is there with the reviewed SHA-256 (the first
+        # candidate's problem is reported if none passes). Same tools\*.py names/layout in both.
+        $modRoot = $null; $modProblem = $null
+        foreach ($cand in @((Join-Path $root 'iconicpink-blue'), (Join-Path $pb 'mod'))) {
+            $prob = $null
+            if (-not (Test-Path -LiteralPath $cand -PathType Container)) { $prob = 'mod folder not found: ' + $cand.Substring($root.Length + 1); }
+            else {
+                foreach ($k in $expected.Keys) {
+                    $p = Join-Path $cand ('tools\' + $k)
+                    if (-not (Test-Path -LiteralPath $p)) { $prob = 'missing mod file ' + $cand.Substring($root.Length + 1) + '\tools\' + $k; break }
+                    if ((Get-FileHash -LiteralPath $p -Algorithm SHA256).Hash -ne $expected[$k]) { $prob = 'mod file changed since review: ' + $cand.Substring($root.Length + 1) + '\tools\' + $k + '. Nothing was run.'; break }
+                }
+            }
+            if (-not $prob) { $modRoot = $cand; break }
+            if (-not $modProblem) { $modProblem = $prob }
+            LogOnly ('mod candidate rejected: ' + $prob)
         }
+        if (-not $modRoot) { Fail $modProblem }
+        LogOnly ('mod=' + $modRoot)
         $pngOk = $false
         $png = Join-Path $modRoot 'docs\controls.png'
         if ((Test-Path -LiteralPath $png) -and ((Get-FileHash -LiteralPath $png -Algorithm SHA256).Hash -eq 'B35D5B03AEDADB06D6AC3A608EE6D39A921C20CF4BC94223E9D93BDC62CF5CBA')) { $pngOk = $true }

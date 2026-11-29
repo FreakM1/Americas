@@ -43,6 +43,7 @@ mod tls;
 pub mod descriptor_sites;
 #[cfg(windows)]
 pub mod frame_rate;
+pub mod output_1440p;
 #[cfg(windows)]
 pub mod write_sites;
 #[cfg(windows)]

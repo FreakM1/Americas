@@ -79,6 +79,7 @@ fn build() -> [u8; 32] {
         // executable had cached with the switch unset.
         for name in [
             "VICTORY_WAVE_WIDE",
+            "VICTORY_WAVE64_LOWER",
             "VICTORY_WAVE_DEEP_SKIPS",
             "VICTORY_WAVE_OWN_BITS",
             "VICTORY_WAVE_LOCAL",
@@ -102,6 +103,16 @@ fn build() -> [u8; 32] {
         // the translations cached without it keep their key.
         if std::env::var_os("VICTORY_THREAD_TICKET").is_some_and(|v| v == "1") {
             bytes.extend_from_slice(b"VICTORY_THREAD_TICKET=1");
+        }
+        // So is whether pixel programs keep the console's early depth test
+        // (`VICTORY_EARLY_DEPTH=1`): only while it is on, so that the
+        // translations cached without it are still served without it.
+        if victory_shader::emit::early_depth() {
+            tracing::info!(
+                "VICTORY_EARLY_DEPTH=1: pixel programs whose console code tests depth before them get the host's early depth-stencil test"
+            );
+            bytes.extend_from_slice(b"VICTORY_EARLY_DEPTH=1");
+            bytes.push(0);
         }
         // And which clean-up passes ran over the translated code.
         bytes.extend_from_slice(&victory_shader::emit::shader_opt().to_le_bytes());
@@ -148,10 +159,68 @@ pub fn precompile(container: &[u8]) -> Result<bool, String> {
     Ok(MISSES.load(Ordering::Relaxed) == misses)
 }
 
+/// The log's name of a container: the first 16 hex digits of its BLAKE3.
+fn hash_of(container: &[u8]) -> String {
+    blake3::hash(container).to_hex()[..16].to_owned()
+}
+
+/// What `VICTORY_WAVE64_LOWER` asks for: unset, empty or `0`: nothing; `1` or `all`: every
+/// wave64 program that has no wave32 lowering; otherwise a comma list of shader hashes
+/// (the 16 hex digits the log names them by).
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Lower {
+    Nothing,
+    All,
+    Named(Vec<String>),
+}
+
+pub(crate) fn parse_lower(value: Option<&str>) -> Lower {
+    match value.map(str::trim) {
+        None | Some("") | Some("0") => Lower::Nothing,
+        Some("1") | Some("all") => Lower::All,
+        Some(list) => {
+            let named: Vec<String> = list
+                .split(',')
+                .map(|h| h.trim().to_ascii_lowercase())
+                .filter(|h| h.len() == 16 && h.bytes().all(|b| b.is_ascii_hexdigit()))
+                .collect();
+            if named.is_empty() { Lower::Nothing } else { Lower::Named(named) }
+        }
+    }
+}
+
+fn wave64_lower_wanted(container: &[u8]) -> bool {
+    static ASKED: OnceLock<Lower> = OnceLock::new();
+    match ASKED.get_or_init(|| parse_lower(std::env::var("VICTORY_WAVE64_LOWER").ok().as_deref())) {
+        Lower::Nothing => false,
+        Lower::All => true,
+        Lower::Named(hashes) => hashes.contains(&hash_of(container)),
+    }
+}
+
 /// The translation of a console shader container, from the cache when
 /// there is one.
 pub(crate) fn host_shader(container: &[u8]) -> Result<HostShader, String> {
-    let translate = |c: &[u8]| victory_shader::emit::translate(c).map_err(|e| e.to_string());
+    let translate = |c: &[u8]| {
+        let plain = victory_shader::emit::translate(c).map_err(|e| e.to_string());
+        match plain {
+            // `VICTORY_WAVE64_LOWER`: a wave64 program with no wave32 lowering gets the
+            // wave-wide form (one console wave a group), for the programs it names.
+            Err(e) if victory_shader::emit::is_no_wave32_lowering(&e) && wave64_lower_wanted(c) => {
+                match victory_shader::emit::translate_wide(c) {
+                    Ok(shader) => {
+                        tracing::info!(hash = %hash_of(c), "VICTORY_WAVE64_LOWER: translated in the wave-wide form");
+                        Ok(shader)
+                    }
+                    Err(wide) => {
+                        tracing::warn!(hash = %hash_of(c), error = %wide, "VICTORY_WAVE64_LOWER: no wave-wide form either");
+                        Err(e)
+                    }
+                }
+            }
+            other => other,
+        }
+    };
     match CACHE.get() {
         Some(cache) => cached(cache, &build(), container, translate),
         None => translate(container),
@@ -470,5 +539,33 @@ mod tests {
         assert_eq!(decode(&bytes[..bytes.len() - 1]), None);
         assert_eq!(decode(&[bytes.as_slice(), &[0]].concat()), None);
         assert_eq!(decode(b"VSH0"), None);
+    }
+}
+
+#[cfg(test)]
+mod wave64_lower_tests {
+    use super::*;
+
+    #[test]
+    fn the_switch_names_nothing_everything_or_hashes() {
+        assert_eq!(parse_lower(None), Lower::Nothing);
+        assert_eq!(parse_lower(Some("")), Lower::Nothing);
+        assert_eq!(parse_lower(Some("0")), Lower::Nothing);
+        assert_eq!(parse_lower(Some("1")), Lower::All);
+        assert_eq!(parse_lower(Some(" all ")), Lower::All);
+        assert_eq!(
+            parse_lower(Some("5DC3B25986622949, 6f225b641c5b0708,zz,12")),
+            Lower::Named(vec!["5dc3b25986622949".into(), "6f225b641c5b0708".into()])
+        );
+        assert_eq!(parse_lower(Some("nonsense")), Lower::Nothing);
+    }
+
+    #[test]
+    fn only_the_missing_lowering_is_retried() {
+        use victory_shader::emit::is_no_wave32_lowering;
+        assert!(is_no_wave32_lowering(
+            "converter shader.dxil v1: GFX10 code at 0x0: no wave32 lowering for this wave64 program is not supported"
+        ));
+        assert!(!is_no_wave32_lowering("GFX10 code at 0x10: a descriptor read only as data is not supported"));
     }
 }

@@ -2,14 +2,18 @@
   Freakshow - GTA VI launcher (start screen)
   PowerShell 5.1 + WinForms. Run with -STA.
   Usage:
-    Freak-Launcher.ps1                          open the window (exit 0 = PLAY, 2 = cancelled/closed)
+    Freak-Launcher.ps1                          open the window (exit 0 = PLAY, 10 = PLAY after the shader warm-up view, 2 = cancelled/closed)
     Freak-Launcher.ps1 -Headless -Preset balanced   write state + env files without a window
+    Freak-Launcher.ps1 -WarmOnly                  show only the "Preparing shaders" view (warm-up with progress; exit 10 = start the game, 2 = cancelled)
     Freak-Launcher.ps1 -Check                   validate options.json (+ options-extra.json) (exit 1 on problems)
     Freak-Launcher.ps1 -Headless -Detect        run tools\Detect-Hardware.ps1 and apply its preset + variables (no window)
     -Root <path>       override the freakshow folder (default: parent of this script's folder)
     -OptionsFile <p>   override the options.json path (testing)
     -ExtraFile <p>     override the options-extra.json path (default: options-extra.json next to the options file, if it exists)
   Env: FREAK_INPUT_INI overrides the input.ini path (default %LOCALAPPDATA%\VIctory\input.ini)
+       VICTORY_MENU_FILE overrides the in-game menu's file (default %LOCALAPPDATA%\VIctory\menu-settings.txt)
+  Sync: values of the game = launcher-env.cmd + menu-settings.txt (the F1 menu file). The window reads that file when it opens (and when it changes) and PLAY writes all 20 menu keys to it;
+  the previous file is copied to menu-settings.<seconds>.bak. -Preset accepts very_low|low|medium|high|very_high (aliases performance|balanced|quality|ultra). See launcher\CONTRACT.md.
 
   The window shows GROUPS (see launcher\CONTRACT.md): each group has a master selector
   (Off / Default / Max FPS / Max quality ...) and a collapsible "Details" with every option of the group.
@@ -20,6 +24,7 @@ param(
     [string]$Preset = '',
     [switch]$Check,
     [switch]$Detect,
+    [switch]$WarmOnly,
     [string]$Root = '',
     [string]$OptionsFile = '',
     [string]$ExtraFile = ''
@@ -48,6 +53,35 @@ if (-not $OptionsFile) {
 if (-not $ExtraFile) { $ExtraFile = Join-Path (Split-Path -Parent $OptionsFile) 'options-extra.json' }
 if ($env:FREAK_INPUT_INI) { $InputIni = $env:FREAK_INPUT_INI }
 else { $InputIni = Join-Path (Join-Path $env:LOCALAPPDATA 'VIctory') 'input.ini' }
+# The in-game F1 menu saves its choices here (KEY=value lines; an empty value removes the variable); the emulator applies them OVER this screen's choices.
+if ($env:VICTORY_MENU_FILE) { $MenuSettings = $env:VICTORY_MENU_FILE }
+else { $MenuSettings = Join-Path (Join-Path $env:LOCALAPPDATA 'VIctory') 'menu-settings.txt' }
+
+# "Preparing shaders" view (used after PLAY and by -WarmOnly)
+$WarmViewFile = Join-Path $PSScriptRoot 'Warm-View.ps1'
+if (Test-Path -LiteralPath $WarmViewFile) { . $WarmViewFile }
+
+# -WarmOnly: only the progress view (hidden console + "show this screen at start" off). Exit 10 = start the game, 2 = cancelled.
+if ($WarmOnly) {
+    Add-Type -TypeDefinition 'using System.Runtime.InteropServices; public static class FreakNativeW { [DllImport("user32.dll")] public static extern bool SetProcessDPIAware(); }' -ErrorAction SilentlyContinue
+    try { [void][FreakNativeW]::SetProcessDPIAware() } catch { }
+    Add-Type -AssemblyName System.Windows.Forms
+    Add-Type -AssemblyName System.Drawing
+    [System.Windows.Forms.Application]::EnableVisualStyles()
+    if (-not (Get-Command Start-WarmView -ErrorAction SilentlyContinue)) { exit 0 }
+    $script:ExitCode = 2
+    $wf = New-Object System.Windows.Forms.Form
+    $wf.Text = 'Freakshow - preparing shaders'
+    $wf.AutoScaleDimensions = New-Object System.Drawing.SizeF(96, 96)
+    $wf.AutoScaleMode = 'Dpi'
+    $wf.ClientSize = New-Object System.Drawing.Size(760, 440)
+    $wf.StartPosition = 'CenterScreen'
+    $wf.BackColor = [System.Drawing.ColorTranslator]::FromHtml('#17121f')
+    $wf.TopMost = $true
+    $wf.add_Shown({ $wf.Activate(); Start-WarmView $wf $Root { param($c) $script:ExitCode = $c; $wf.Close() } -Disabled:($env:AQUECER -eq '0' -or $env:FREAK_UI_NOWARM_VIEW -eq '1') })
+    [void]$wf.ShowDialog()
+    exit $script:ExitCode
+}
 
 $KnownKinds = @('choice', 'toggle', 'number', 'special')
 $KnownEffects = @('fps', 'quality', 'input', 'stability', 'cpu', 'memory')
@@ -131,7 +165,7 @@ function Read-Json([string]$path, $problems, [string]$tag) {
 
 function Load-Model([string]$path, [string]$extraPath) {
     $problems = New-Object System.Collections.ArrayList
-    $model = @{ presets = @(); tabs = @(); groups = @(); options = @(); extraCount = 0 }
+    $model = @{ presets = @(); tabs = @(); groups = @(); options = @(); extraCount = 0; nav = @(); chips = @(); warnings = @() }
     if (-not (Test-Path -LiteralPath $path)) {
         [void]$problems.Add("options file not found: $path")
         return @{ Model = $model; Problems = $problems }
@@ -139,17 +173,62 @@ function Load-Model([string]$path, [string]$extraPath) {
     $raw = Read-Json $path $problems 'options.json'
     if ($null -eq $raw) { return @{ Model = $model; Problems = $problems } }
     $srcs = @(@{ raw = $raw; src = 'options.json' })
+    # option_overrides (options.json only): id -> fields laid over that option, whichever file defines it (lets this file relabel,
+    # regroup or re-word an option that lives in options-extra.json without editing that file)
+    $ovr = @{}; $ovrUsed = @{}
+    $ovRaw = Prop $raw 'option_overrides' $null
+    if ($ovRaw) { foreach ($pp in $ovRaw.PSObject.Properties) { $ovr[$pp.Name] = $pp.Value } }
     if ($extraPath -and ((Split-Path -Leaf $extraPath) -ne (Split-Path -Leaf $path)) -and (Test-Path -LiteralPath $extraPath)) {
         $xr = Read-Json $extraPath $problems 'options-extra.json'
         if ($null -ne $xr) { $srcs += , @{ raw = $xr; src = 'options-extra.json' } }
     }
-    $loopPath = Join-Path (Split-Path -Parent $path) 'options-loop.json'
-    if ((Split-Path -Leaf $path) -eq 'options.json' -and (Test-Path -LiteralPath $loopPath)) {
-        $lr = Read-Json $loopPath $problems 'options-loop.json'
-        if ($null -ne $lr) { $srcs += , @{ raw = $lr; src = 'options-extra.json' } }
+    foreach ($loopName in 'options-loop.json', 'options-loop2.json', 'options-loop3.json', 'options-loop4.json', 'options-loop5.json', 'options-loop6.json') {
+        $loopPath = Join-Path (Split-Path -Parent $path) $loopName
+        if ((Split-Path -Leaf $path) -eq 'options.json' -and (Test-Path -LiteralPath $loopPath)) {
+            $lr = Read-Json $loopPath $problems $loopName
+            if ($null -ne $lr) { $srcs += , @{ raw = $lr; src = 'options-extra.json' } }
+        }
+    }
+    # options-menu.json (round 8): the F1 menu replica (rows, choices, key maps) and the option MOUSE AND KEYBOARD
+    $model.menu = @{ keys = @(); switchKeys = @(); varOpt = @{}; rows = @(); bindings = @() }
+    $menuPath = Join-Path (Split-Path -Parent $path) 'options-menu.json'
+    if ((Split-Path -Leaf $path) -eq 'options.json' -and (Test-Path -LiteralPath $menuPath)) {
+        $mr = Read-Json $menuPath $problems 'options-menu.json'
+        if ($null -ne $mr) {
+            $srcs += , @{ raw = $mr; src = 'options-extra.json' }
+            $mm = Prop $mr 'menu' $null
+            if ($mm) {
+                $model.menu.keys = @(@(Prop $mm 'keys' @()) | ForEach-Object { ToS $_ })
+                $model.menu.switchKeys = @(@(Prop $mm 'switch_keys' @()) | ForEach-Object { ToS $_ })
+                $vo = Prop $mm 'var_option' $null
+                if ($vo) { foreach ($pp in $vo.PSObject.Properties) { $model.menu.varOpt[$pp.Name] = ToS $pp.Value } }
+                foreach ($r in @(Prop $mm 'rows' @())) {
+                    $row = @{ label = (ToS (Prop $r 'label' '')); gray = [bool](Prop $r 'gray' $false); live = [bool](Prop $r 'live' $false); only = (ToS (Prop $r 'only' '')); tip = (ToS (Prop $r 'tip' ''))
+                        options = @(@(Prop $r 'options' @()) | ForEach-Object { ToS $_ }); vars = @(@(Prop $r 'vars' @()) | ForEach-Object { ToS $_ }); choices = @() }
+                    foreach ($c in @(Prop $r 'choices' @())) {
+                        $cm = [ordered]@{}; $cs = [ordered]@{}
+                        $a = Prop $c 'menu' $null; if ($a) { foreach ($pp in $a.PSObject.Properties) { $cm[$pp.Name] = ToS $pp.Value } }
+                        $b = Prop $c 'set' $null; if ($b) { foreach ($pp in $b.PSObject.Properties) { $cs[$pp.Name] = ToS $pp.Value } }
+                        $row.choices += , @{ label = (ToS (Prop $c 'label' '')); menu = $cm; set = $cs }
+                    }
+                    $model.menu.rows += , $row
+                }
+                foreach ($bd in @(Prop $mm 'bindings' @())) { $model.menu.bindings += , @{ name = (ToS (Prop $bd 'name' '')); label = (ToS (Prop $bd 'label' '')); def = (ToS (Prop $bd 'default' '')) } }
+            }
+        }
     }
     foreach ($p in @(Prop $raw 'presets' @())) {
-        $model.presets += , @{ id = (ToS (Prop $p 'id' '')); label = (ToS (Prop $p 'label' '')); help = (ToS (Prop $p 'help' '')) }
+        $pl =ToS (Prop $p 'label' '')
+        $model.presets += , @{ id = (ToS (Prop $p 'id' '')); label = $pl; help = (ToS (Prop $p 'help' '')); short = (ToS (Prop $p 'short' $pl.ToUpperInvariant())); inherit = (ToS (Prop $p 'inherit' '')) }
+    }
+    # top navigation (window tabs) and summary chips: data driven, options.json only
+    foreach ($nv in @(Prop $raw 'nav' @())) { $model.nav += , @{ id = (ToS (Prop $nv 'id' '')); label = (ToS (Prop $nv 'label' (ToS (Prop $nv 'id' '')))) } }
+    if ($model.nav.Count -eq 0) { foreach ($nv in @('play', 'graphics', 'performance', 'system', 'tools')) { $model.nav += , @{ id = $nv; label = $nv.ToUpperInvariant() } } }
+    foreach ($ch in @(Prop $raw 'summary_chips' @())) {
+        $cm = @{}; $lb = Prop $ch 'labels' $null
+        if ($lb) { foreach ($pp in $lb.PSObject.Properties) { $cm[$pp.Name] = ToS $pp.Value } }
+        $model.chips += , @{ option = (ToS (Prop $ch 'option' '')); text = (ToS (Prop $ch 'text' '{label}')); labels = $cm
+            hide = @(@(Prop $ch 'hide_values' @()) | ForEach-Object { ToS $_ }); tip = (ToS (Prop $ch 'tip' '')) }
     }
     $tabSeen = @{}
     foreach ($s in $srcs) {
@@ -173,23 +252,26 @@ function Load-Model([string]$path, [string]$extraPath) {
             if ($gid -eq '') { [void]$problems.Add("[$($s.src)] a group has no id"); continue }
             if ($groupSeen.ContainsKey($gid)) { [void]$problems.Add("[$($s.src)] duplicate group id: $gid"); continue }
             $groupSeen[$gid] = $true
-            $gm = @{ id = $gid; label = (ToS (Prop $g 'label' $gid)); help = (ToS (Prop $g 'help' '')); modes = @(); modeLabels = @{}
-                off = (ToS (Prop $g 'off' 'all')).ToLowerInvariant(); inline = [bool](Prop $g 'inline' $false); opts = @(); all = @(); src = $s.src }
+            $gm = @{ id = $gid; label = (ToS (Prop $g 'label' $gid)); help = (ToS (Prop $g 'help' '')); modes = @(); modeLabels = @{}; nav = (ToS (Prop $g 'nav' 'performance'))
+                off = (ToS (Prop $g 'off' 'all')).ToLowerInvariant(); inline = [bool](Prop $g 'inline' $false); rows = [bool](Prop $g 'rows' $false); slot = (ToS (Prop $g 'slot' '')); opts = @(); all = @(); src = $s.src }
             foreach ($m in @(Prop $g 'modes' @())) {
                 $ms = (ToS $m).ToLowerInvariant()
                 if ($KnownModes -notcontains $ms) { [void]$problems.Add("[group $gid] unknown mode '$ms' (known: $($KnownModes -join ', '))") }
                 elseif ($gm.modes -notcontains $ms) { $gm.modes += $ms }
             }
-            if (-not $gm.inline -and $gm.modes.Count -eq 0) { $gm.modes = @('default') }
+            if (-not $gm.inline -and -not $gm.rows -and $gm.modes.Count -eq 0) { $gm.modes = @('default') }
+            if ($gm.rows -and $gm.inline) { [void]$problems.Add("[group $gid] 'rows' and 'inline' cannot both be set (rows groups follow the presets, inline ones never do)") }
             $ml = Prop $g 'mode_labels' $null
             if ($ml) { foreach ($pp in $ml.PSObject.Properties) { $gm.modeLabels[$pp.Name] = ToS $pp.Value } }
             if ($gm.off -ne 'all' -and $gm.off -ne 'experimental') { [void]$problems.Add("[group $gid] unknown off policy '$($gm.off)' (all | experimental)") }
             $model.groups += , $gm
         }
     }
+    $navOk = @($model.nav | ForEach-Object { $_.id })
+    foreach ($gm2 in $model.groups) { if ($navOk -notcontains $gm2.nav -or $gm2.nav -eq 'play') { [void]$problems.Add("[group $($gm2.id)] unknown nav tab '$($gm2.nav)' (known: $(($navOk | Where-Object { $_ -ne 'play' }) -join ', '))") } }
     if (-not $groupSeen.ContainsKey('advanced')) {
-        $model.groups += , @{ id = 'advanced'; label = 'Diagnostics & advanced'; help = 'Options without a group.'; modes = @('default'); modeLabels = @{}
-            off = 'all'; inline = $false; opts = @(); all = @(); src = 'builtin' }
+        $model.groups += , @{ id = 'advanced'; label = 'Diagnostics & advanced'; help = 'Options without a group.'; modes = @('default'); modeLabels = @{}; nav = 'performance'
+            off = 'all'; inline = $false; rows = $false; slot = ''; opts = @(); all = @(); src = 'builtin' }
         $groupSeen['advanced'] = $true
     }
 
@@ -198,17 +280,23 @@ function Load-Model([string]$path, [string]$extraPath) {
     foreach ($s in $srcs) {
         foreach ($r in @(Prop $s.raw 'options' @())) {
             $id = ToS (Prop $r 'id' '')
+            if ($ovr.ContainsKey($id)) {
+                $ovrUsed[$id] = $true
+                foreach ($pp in $ovr[$id].PSObject.Properties) { $r | Add-Member -NotePropertyName $pp.Name -NotePropertyValue $pp.Value -Force }
+            }
             $tabGiven = (ToS (Prop $r 'tab' '')) -ne ''
             $grp = ToS (Prop $r 'group' '')
             if ($grp -eq '') { if ($id -eq 'prompts' -and $groupSeen.ContainsKey('interface')) { $grp = 'interface' } else { $grp = 'advanced' } }
             $o = @{
-                id = $id; tab = (ToS (Prop $r 'tab' 'advanced')); group = $grp; label = (ToS (Prop $r 'label' $id)); help = (ToS (Prop $r 'help' ''))
+                id = $id; tab = (ToS (Prop $r 'tab' 'advanced')); group = $grp; nav = (ToS (Prop $r 'nav' '')); label = (ToS (Prop $r 'label' $id)); help = (ToS (Prop $r 'help' ''))
                 kind = (ToS (Prop $r 'kind' 'choice')).ToLowerInvariant(); name = (ToS (Prop $r 'name' ''))
                 default = (ToS (Prop $r 'default' '')); values = @(); min = 0.0; max = 0.0; step = 1.0
                 presets = @{}; modes = @{}; effect = (ToS (Prop $r 'effect' '')).ToLowerInvariant(); risk = (ToS (Prop $r 'risk' 'safe')).ToLowerInvariant()
                 level = (ToS (Prop $r 'level' 'basic')).ToLowerInvariant(); requires = (ToS (Prop $r 'requires' ''))
                 shader = [bool](Prop $r 'shader_cache' $false); input_ini = (ToS (Prop $r 'input_ini' '')); src = $s.src
+                avail = [bool](Prop $r 'available' $true); note = (ToS (Prop $r 'unavailable_note' '')); order = (1000.0 + $model.options.Count); multi = $false
             }
+            if ((ToS (Prop $r 'order' '')) -ne '') { $o.order = ParseD (ToS (Prop $r 'order' '')) 0 }
             if ($id -eq '') { [void]$problems.Add("[$($s.src)] an option has no id"); continue }
             if ($seen.ContainsKey($id)) { [void]$problems.Add("[$($s.src)] duplicate option id: $id"); continue }
             $seen[$id] = $true
@@ -218,7 +306,14 @@ function Load-Model([string]$path, [string]$extraPath) {
             if ($o.effect -ne '' -and $KnownEffects -notcontains $o.effect) { [void]$problems.Add("[$id] unknown effect '$($o.effect)'") }
             if ($KnownRisks -notcontains $o.risk) { [void]$problems.Add("[$id] unknown risk '$($o.risk)'") }
             foreach ($v in @(Prop $r 'values' @())) {
-                $o.values += , @{ value = (ToS (Prop $v 'value' '')); label = (ToS (Prop $v 'label' (Prop $v 'value' ''))) }
+                $ve = @(); $evr = Prop $v 'env' $null
+                if ($evr) { $o.multi = $true; foreach ($ep in $evr.PSObject.Properties) { $ve += , @{ n = (ToS $ep.Name); v = (ToS $ep.Value) } } }
+                $o.values += , @{ value = (ToS (Prop $v 'value' '')); label = (ToS (Prop $v 'label' (Prop $v 'value' ''))); env = $ve }
+            }
+            if ($o.multi) {   # value-level env: the selected value writes exactly its own NAME=value pairs (name is only for display)
+                $nn = @(); foreach ($vv in $o.values) { foreach ($ee in $vv.env) { if ($nn -notcontains $ee.n) { $nn += $ee.n } } }
+                $o.names = $nn
+                if ($o.name -eq '') { $o.name = ($nn -join ', ') }
             }
             if ($o.kind -eq 'toggle' -and $o.values.Count -eq 0) {
                 $o.values = @(@{ value = '0'; label = 'Off' }, @{ value = '1'; label = 'On'; })
@@ -237,13 +332,34 @@ function Load-Model([string]$path, [string]$extraPath) {
             $mo = Prop $r 'modes' $null
             if ($mo) { foreach ($pp in $mo.PSObject.Properties) { $o.modes[$pp.Name.ToLowerInvariant()] = ToS $pp.Value } }
             if ($o.kind -ne 'special' -and $o.name -eq '') { [void]$problems.Add("[$id] empty name") }
+            if (-not $o.avail -and $o.note -eq '') { $o.note = 'NOT IMPLEMENTED YET: the emulator does not read this setting yet, so it is never written to launcher-env.cmd.' }
             if ($o.id -eq 'prompts') { $o.kind = 'special'; $o.default = NormPrompts $o.default }
             if ($o.level -ne 'basic' -and $o.level -ne 'advanced') { [void]$problems.Add("[$id] unknown level '$($o.level)'") }
             if ($s.src -ne 'options.json') { $model.extraCount++ }
             $model.options += , $o
         }
     }
+    foreach ($k in $ovr.Keys) { if (-not $ovrUsed.ContainsKey($k)) { [void]$problems.Add("[option_overrides] unknown option id '$k'") } }
+    # an option that requires an unavailable option is unavailable too (flip the one it needs and both come back)
+    $byIdQ = @{}; foreach ($o in $model.options) { $byIdQ[$o.id] = $o }
+    for ($pass = 0; $pass -lt 3; $pass++) {
+        foreach ($o in $model.options) {
+            if ($o.avail -and $o.requires -ne '' -and $byIdQ.ContainsKey($o.requires) -and -not $byIdQ[$o.requires].avail) {
+                $o.avail = $false
+                $o.note = 'NOT IMPLEMENTED YET: it only works together with "' + $byIdQ[$o.requires].label + '", which is not implemented yet. It is never written to launcher-env.cmd.'
+            }
+        }
+    }
     # second pass: cross checks
+    $varOwner = @{}
+    foreach ($o in $model.options) {
+        if (-not $o.avail) { continue }
+        $nms = @($o.name); if ($o.multi) { $nms = $o.names }
+        foreach ($nm in $nms) {
+            if ($nm -eq '' -or $o.kind -eq 'special') { continue }
+            if ($varOwner.ContainsKey($nm)) { $model.warnings += ("variable $nm is written by both '" + $varOwner[$nm] + "' and '" + $o.id + "' (the later line in launcher-env.cmd wins)") } else { $varOwner[$nm] = $o.id }
+        }
+    }
     foreach ($o in $model.options) {
         $id = $o.id
         if ($o.requires -ne '' -and -not $seen.ContainsKey($o.requires)) { [void]$problems.Add("[$id] requires unknown option '$($o.requires)'") }
@@ -261,15 +377,33 @@ function Load-Model([string]$path, [string]$extraPath) {
         # an option that defines SOME preset values must define all of them (none at all = follows its default)
         if ($o.level -ne 'advanced' -and $o.kind -ne 'special' -and $o.presets.Count -gt 0) {
             foreach ($presetId in $presetIds) {
-                if (-not $o.presets.ContainsKey($presetId)) { [void]$problems.Add("[$id] missing value for preset '$presetId'") }
+                $pInh = @($model.presets | Where-Object { $_.id -eq $presetId -and $_.inherit -ne '' }).Count -gt 0
+                if (-not $pInh -and -not $o.presets.ContainsKey($presetId)) { [void]$problems.Add("[$id] missing value for preset '$presetId'") }
             }
         }
     }
+    # the F1 menu replica: every row/choice must point at real options and real values; a render scale of 1.0 is never allowed (it closes the game on Series S)
+    $byIdM = @{}; foreach ($o in $model.options) { $byIdM[$o.id] = $o }
+    foreach ($row in $model.menu.rows) {
+        foreach ($oid in $row.options) { if (-not $byIdM.ContainsKey($oid)) { [void]$problems.Add("[menu row $($row.label)] unknown option '$oid'") } }
+        foreach ($c in $row.choices) {
+            foreach ($k in $c.menu.Keys) { if ($model.menu.keys -notcontains $k) { [void]$problems.Add("[menu row $($row.label)] '$k' is not one of the 20 keys of the menu") } }
+            foreach ($oid in $c.set.Keys) {
+                if (-not $byIdM.ContainsKey($oid)) { [void]$problems.Add("[menu row $($row.label)] unknown option '$oid'"); continue }
+                if (-not (Test-Val $byIdM[$oid] $c.set[$oid])) { [void]$problems.Add("[menu row $($row.label)] value '$($c.set[$oid])' is not valid for option '$oid'") }
+            }
+        }
+    }
+    if ($byIdM.ContainsKey('render_scale')) {
+        $rs = $byIdM['render_scale']
+        $rsv = @($rs.values | ForEach-Object { $_.value }) + @($rs.presets.Values) + @($rs.default)
+        foreach ($x in $rsv) { $d1 = 0.0; if ([double]::TryParse([string]$x, [System.Globalization.NumberStyles]::Float, $Inv, [ref]$d1) -and $d1 -ge 0.99) { [void]$problems.Add("[render_scale] value '$x' is 1.0 or more: never on the Series S") } }
+    }
     if (-not ($model.options | Where-Object { $_.id -eq 'prompts' })) {
         $pg = 'advanced'; if ($groupSeen.ContainsKey('interface')) { $pg = 'interface' }
-        $model.options += , @{ id = 'prompts'; tab = 'controls'; group = $pg; label = 'On-screen buttons'; help = ''; kind = 'special'; name = 'USAR_ICONES_PC'
+        $model.options += , @{ id = 'prompts'; tab = 'controls'; nav = ''; group = $pg; label = 'On-screen buttons'; help = ''; kind = 'special'; name = 'USAR_ICONES_PC'
             default = 'xbox'; values = @(); min = 0.0; max = 0.0; step = 1.0; presets = @{}; modes = @{}; effect = 'input'; risk = 'safe'; level = 'basic'
-            requires = ''; shader = $false; input_ini = ''; src = 'builtin' }
+            requires = ''; shader = $false; input_ini = ''; src = 'builtin'; avail = $true; note = ''; order = 99999.0; multi = $false }
     }
     return @{ Model = $model; Problems = $problems }
 }
@@ -279,12 +413,15 @@ $script:GroupById = @{}
 function Build-GroupOpts($model) {
     $by = @{}
     foreach ($g in $model.groups) { $g.opts = @(); $g.all = @(); $by[$g.id] = $g }
-    foreach ($o in $model.options) {
+    # options sorted by their "order" (options without one keep file order, after the ones that have it)
+    $sorted = @($model.options | Sort-Object -Property @{ Expression = { $_.order } }, @{ Expression = { [array]::IndexOf($model.options, $_) } })
+    foreach ($o in $sorted) {
         if ($o.id -eq 'mouse_config') { continue }
         $g = $by[$o.group]
         if (-not $g) { $g = $by['advanced'] }
         $g.all += , $o
-        if ($o.kind -ne 'special' -and $o.id -ne 'prompts' -and $o.id -ne 'hide_console' -and -not $g.inline) { $g.opts += , $o }
+        # unavailable options never take part in a group's master buttons
+        if ($o.kind -ne 'special' -and $o.id -ne 'prompts' -and $o.id -ne 'hide_console' -and -not $g.inline -and $o.avail) { $g.opts += , $o }
     }
     $script:GroupById = $by
 }
@@ -296,12 +433,40 @@ function Test-InlineOpt($o) {
 function Test-PresetOpt($o) {
     return ($o.level -ne 'advanced' -and $o.kind -ne 'special' -and $o.id -ne 'mouse_config' -and -not (Test-InlineOpt $o))
 }
+# advanced options that only VERY LOW touches (the experimental CPU savers, the expensive extras): they carry a "very_low" preset value;
+# every other preset puts them back to their default value
+function Test-PresetAdvOpt($o) {
+    return ($o.level -eq 'advanced' -and $o.kind -ne 'special' -and $o.avail -and $o.presets.ContainsKey('very_low') -and -not (Test-InlineOpt $o))
+}
+function Get-PresetAdvVal($o, [string]$presetId) {
+    if ($presetId -eq 'very_low') { return $o.presets['very_low'] }
+    return $o.default
+}
+# old preset names (performance/balanced/quality/ultra) and loose spellings -> the id in options.json
+function Resolve-PresetId([string]$p) {
+    $s = ('' + $p).Trim().ToLowerInvariant().Replace('-', '_').Replace(' ', '_')
+    switch ($s) {
+        'performance' { return 'low' }
+        'balanced' { return 'medium' }
+        'quality' { return 'high' }
+        'ultra' { return 'very_high' }
+        'verylow' { return 'very_low' }
+        'veryhigh' { return 'very_high' }
+    }
+    return $s
+}
 function Get-DefVal($o) {
-    if ($o.presets.ContainsKey('balanced')) { return $o.presets['balanced'] }
+    if ($o.presets.ContainsKey('medium')) { return $o.presets['medium'] }
     return $o.default
 }
 function Get-PresetVal($o, [string]$presetId) {
-    if ($o.presets.ContainsKey($presetId)) { return $o.presets[$presetId] }
+    $pid3 = $presetId; $guard = 0
+    while ($pid3 -ne '' -and $guard -lt 6) {
+        if ($o.presets.ContainsKey($pid3)) { return $o.presets[$pid3] }
+        $nx = ''
+        foreach ($pp in $Model.presets) { if ($pp.id -eq $pid3) { $nx = $pp.inherit } }
+        $pid3 = $nx; $guard++
+    }
     return (Get-DefVal $o)
 }
 function Get-OffVal($o) {
@@ -314,8 +479,8 @@ function Get-ModeValue($o, $g, [string]$mode) {
     if ($o.modes.ContainsKey($mode)) { return $o.modes[$mode] }
     switch ($mode) {
         'default' { return (Get-DefVal $o) }
-        'fps' { return (Get-PresetVal $o 'performance') }
-        'quality' { return (Get-PresetVal $o 'quality') }
+        'fps' { return (Get-PresetVal $o 'very_low') }
+        'quality' { return (Get-PresetVal $o 'high') }
         'off' {
             if ($g.off -eq 'experimental' -and $o.risk -eq 'safe') { return (Get-DefVal $o) }
             return (Get-OffVal $o)
@@ -336,7 +501,9 @@ function Get-GroupModeMap($g, [string]$mode) {
 
 # ---------------------------------------------------------------- state / env / input.ini
 $script:Vals = @{}
-$script:CurPreset = 'balanced'
+$script:CurPreset = 'medium'
+$script:FromMenu = @{}   # option id -> @{ was; vars }: values taken from the game's F1 menu file (menu-settings.txt) that differ from what this window had saved
+$script:MenuSnap = @{}   # key -> value of the menu file the last time it was read or written by this window
 $script:ShowOnStart = '1'
 $script:Mouse = @{ Enabled = '1'; Sens = 0.81; Boost = 1.6; Dead = 0.017; InvertY = '0'; Toggle = 'F4' }
 # what the emulator (gameinput.rs) assumes for a key missing from input.ini
@@ -352,14 +519,24 @@ function Reset-Defaults($model) {
 function Apply-Preset($model, [string]$presetId) {
     foreach ($o in $model.options) {
         if (Test-PresetOpt $o) { $script:Vals[$o.id] = Get-PresetVal $o $presetId }
+        elseif (Test-PresetAdvOpt $o) { $script:Vals[$o.id] = Get-PresetAdvVal $o $presetId }
     }
     $script:CurPreset = $presetId
+    $script:FromMenu = @{}   # a preset overrides what the in-game menu had changed; PLAY writes these values to the menu file
 }
 function Test-PresetMatch($model, [string]$presetId) {
     foreach ($o in $model.options) {
         if ((Test-PresetOpt $o) -and -not (ValEq $script:Vals[$o.id] (Get-PresetVal $o $presetId))) { return $false }
+        if ((Test-PresetAdvOpt $o) -and -not (ValEq $script:Vals[$o.id] (Get-PresetAdvVal $o $presetId))) { return $false }
     }
     return $true
+}
+# the preset that matches the values now: the saved one if it still matches, else the first that does (VERY LOW ... VERY HIGH), else custom
+function Resolve-CurrentPreset($model) {
+    $cur = Resolve-PresetId $script:CurPreset
+    if ($cur -ne 'custom' -and @($model.presets | Where-Object { $_.id -eq $cur }).Count -gt 0 -and (Test-PresetMatch $model $cur)) { return $cur }
+    foreach ($p in $model.presets) { if (Test-PresetMatch $model $p.id) { return $p.id } }
+    return 'custom'
 }
 function Load-State($model) {
     if (-not (Test-Path -LiteralPath $StatePath)) { return }
@@ -371,11 +548,12 @@ function Load-State($model) {
         $k = $line.Substring(0, $i).Trim()
         $v = $line.Substring($i + 1).Trim()
         if ($k -eq 'show_on_start') { if ($v -eq '0') { $script:ShowOnStart = '0' } else { $script:ShowOnStart = '1' } }
-        elseif ($k -eq 'preset') { $script:CurPreset = $v }
+        elseif ($k -eq 'preset') { $script:CurPreset = Resolve-PresetId $v }
         elseif ($k.StartsWith('opt.')) {
             $id = $k.Substring(4)
             if ($byId.ContainsKey($id)) {
                 $o = $byId[$id]
+                if (-not $o.avail) { continue }   # not implemented yet: always the default
                 if ($id -eq 'prompts') { $script:Vals[$id] = NormPrompts $v }
                 elseif ($o.kind -ne 'special' -and (Test-Val $o $v)) { $script:Vals[$id] = $v }
             }
@@ -390,14 +568,27 @@ function Save-State($model) {
     }
     Write-AsciiFile $StatePath $lines
 }
-function Save-Env($model) {
-    $lines = @('@echo off')
+# the NAME=value pairs launcher-env.cmd holds, in order (a later pair of a name wins); values are raw (the % of a value is doubled when written)
+function Get-EnvPairs($model) {
+    $pairs = New-Object System.Collections.ArrayList
     $byId = @{}
     foreach ($o in $model.options) { $byId[$o.id] = $o }
     foreach ($o in $model.options) {
         if ($o.id -eq 'mouse_config') { continue }
         if ($o.kind -eq 'special' -and $o.id -ne 'prompts') { continue }
+        if (-not $o.avail) { continue }   # NOT IMPLEMENTED YET: never written
         if ($o.requires -ne '' -and $byId.ContainsKey($o.requires) -and -not (IsOn $script:Vals[$o.requires])) { continue }
+        if ($o.multi) {   # the chosen value carries its own variables (e.g. DLSS on = VICTORY_DLSS + VICTORY_DLSS_MODE)
+            if ($o.id -eq 'series_x_picture' -and [string]$script:Vals['console_profile'] -ne 'series-x') { continue }   # the 1440p switches only exist on the Series X profile
+            foreach ($vv in $o.values) {
+                if ($vv.value -ne [string]$script:Vals[$o.id]) { continue }
+                foreach ($ee in $vv.env) {
+                    $en = Clean-Ascii $ee.n; $ev = Clean-Ascii $ee.v
+                    if ($en -ne '' -and $ev -ne '') { [void]$pairs.Add(@{ n = $en; v = $ev }) }
+                }
+            }
+            continue
+        }
         $name = Clean-Ascii $o.name
         if ($o.id -eq 'prompts') {
             if ($name -eq '') { $name = 'USAR_ICONES_PC' }
@@ -405,10 +596,198 @@ function Save-Env($model) {
         }
         else { $val = Clean-Ascii ([string]$script:Vals[$o.id]) }
         if ($name -eq '' -or $val -eq '') { continue }
-        $val = $val.Replace('%', '%%')
-        $lines += ('set "' + $name + '=' + $val + '"')
+        [void]$pairs.Add(@{ n = $name; v = $val })
     }
+    return , $pairs
+}
+function Save-Env($model) {
+    $lines = @('@echo off')
+    foreach ($p in (Get-EnvPairs $model)) { $lines += ('set "' + $p.n + '=' + $p.v.Replace('%', '%%') + '"') }
     Write-AsciiFile $EnvPath $lines
+}
+# ----- in-game menu overrides (menu-settings.txt): counted here, archived on request, never deleted by PLAY
+function Get-MenuFileEntries {
+    # KEY=value lines of the menu file (a later line of a key wins; an empty value is kept: it means "removed")
+    $e = [ordered]@{}
+    if (-not (Test-Path -LiteralPath $MenuSettings)) { return $e }
+    try {
+        foreach ($line in [System.IO.File]::ReadAllLines($MenuSettings)) {
+            $t = $line.Trim()
+            if ($t -eq '' -or $t.StartsWith('#') -or $t.StartsWith(';')) { continue }
+            $i = $t.IndexOf('=')
+            if ($i -gt 0) { $e[$t.Substring(0, $i).Trim()] = $t.Substring($i + 1).Trim() }
+        }
+    } catch { }
+    return $e
+}
+function Get-MenuOverrideCount { return @((Get-MenuFileEntries).Keys).Count }
+function Get-MenuFileStamp {
+    if (-not (Test-Path -LiteralPath $MenuSettings)) { return 'none' }
+    $fi = Get-Item -LiteralPath $MenuSettings
+    return ('' + $fi.LastWriteTimeUtc.Ticks + '/' + $fi.Length)
+}
+function Archive-MenuFile([bool]$move) {
+    # menu-settings.<unix seconds>.bak next to the file (a copy, or a move for RESET); nothing is ever deleted
+    if (-not (Test-Path -LiteralPath $MenuSettings)) { return $null }
+    $secs = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
+    $to = Join-Path (Split-Path -Parent $MenuSettings) ('menu-settings.' + $secs + '.bak')
+    $n = 0; while (Test-Path -LiteralPath $to) { $n++; $to = Join-Path (Split-Path -Parent $MenuSettings) ('menu-settings.' + $secs + '.' + $n + '.bak') }
+    if ($move) { Move-Item -LiteralPath $MenuSettings -Destination $to } else { Copy-Item -LiteralPath $MenuSettings -Destination $to }
+    return $to
+}
+function Norm-MenuVal([string]$key, [string]$v) {
+    if ($v -eq '0' -and $Model.menu.switchKeys -contains $key) { return '' }   # for the on/off variables 0 is the same as not set (the menu itself says so)
+    return $v
+}
+function MenuValEq([string]$key, [string]$a, [string]$b) { return (ValEq (Norm-MenuVal $key $a) (Norm-MenuVal $key $b)) }
+
+# What the game will have for each of the 20 variables of the F1 menu, from the values of this window (= launcher-env.cmd + the derivations Play-Freak.cmd makes).
+function Get-MenuValues {
+    $envMap = @{}
+    foreach ($p in (Get-EnvPairs $Model)) { $envMap[$p.n] = $p.v }
+    $r = [ordered]@{}
+    foreach ($k in $Model.menu.keys) {
+        $v = ''
+        switch ($k) {
+            'VICTORY_MENU_CONSOLE' { if ($envMap.ContainsKey('CONSOLA')) { $v = $envMap['CONSOLA'] } else { $v = 'series-s' } }
+            'VICTORY_RENDER_SCALE' { if ($envMap.ContainsKey($k)) { $v = $envMap[$k] } elseif ($envMap.ContainsKey('ESCALA') -and $envMap['ESCALA'] -ne 'off') { $v = $envMap['ESCALA'] } }
+            'VICTORY_OWN_UPSCALER' { if ($envMap.ContainsKey($k)) { $v = $envMap[$k] } elseif ($r['VICTORY_RENDER_SCALE'] -ne '') { $v = '1' } }
+            'VICTORY_AMBIENT' {
+                if ($envMap.ContainsKey($k)) { $v = $envMap[$k]; if ($v -eq '0') { $v = '' } }   # the window's Off (0) is the menu's OFF (removed)
+                elseif ($envMap.ContainsKey('LUZ') -and $envMap['LUZ'] -eq 'plana') { $lv = '0.70'; if ($envMap.ContainsKey('LUZ_NIVEL')) { $lv = $envMap['LUZ_NIVEL'] }; $v = 'constant:' + $lv }
+                else { $v = '0.8' }
+            }
+            'VICTORY_BVH_BUILDER' { if ($envMap.ContainsKey($k)) { $v = $envMap[$k] } elseif ($envMap.ContainsKey('LUZ') -and $envMap['LUZ'] -eq 'rt') { $v = '1' } }
+            default { if ($envMap.ContainsKey($k)) { $v = $envMap[$k] } }
+        }
+        $r[$k] = Norm-MenuVal $k $v
+    }
+    return $r
+}
+
+# Writes the 20 keys of the F1 menu into menu-settings.txt so the game's menu shows exactly what this window shows. Comments, other lines and the order
+# of the keys already in the file are kept; the previous file is copied to menu-settings.<seconds>.bak when something changes. Returns 'unchanged' | 'written'.
+function Save-MenuSettings {
+    if ($Model.menu.keys.Count -eq 0) { return 'unchanged' }
+    $want = Get-MenuValues
+    $cur = Get-MenuFileEntries
+    $same = $true
+    foreach ($k in $want.Keys) { if (-not $cur.Contains($k) -or -not (MenuValEq $k $cur[$k] $want[$k])) { $same = $false; break } }
+    if ($same) { $script:MenuSnap = $cur; $script:MenuStamp = Get-MenuFileStamp; return 'unchanged' }
+    $out = New-Object System.Collections.ArrayList
+    $done = @{}
+    if (Test-Path -LiteralPath $MenuSettings) {
+        foreach ($line in [System.IO.File]::ReadAllLines($MenuSettings)) {
+            $t = $line.Trim(); $i = $t.IndexOf('=')
+            if ($t -ne '' -and -not $t.StartsWith('#') -and -not $t.StartsWith(';') -and $i -gt 0) {
+                $k = $t.Substring(0, $i).Trim()
+                if ($want.Contains($k)) {
+                    if (-not $done.ContainsKey($k)) {
+                        $done[$k] = $true
+                        if (MenuValEq $k $t.Substring($i + 1).Trim() $want[$k]) { [void]$out.Add($line.TrimEnd()) } else { [void]$out.Add($k + '=' + $want[$k]) }
+                    }
+                    continue
+                }
+            }
+            [void]$out.Add($line.TrimEnd())
+        }
+        [void](Archive-MenuFile $false)
+    }
+    else {
+        [void]$out.Add("# Saved by the Freakshow start screen and by the F1 menu in the game. Applied OVER launcher-env.cmd at every start.")
+        [void]$out.Add("# KEY=value; an empty value removes the variable. The start screen writes all 20 keys when you press PLAY, so both menus show the same.")
+    }
+    foreach ($k in $want.Keys) { if (-not $done.ContainsKey($k)) { [void]$out.Add($k + '=' + $want[$k]) } }
+    $dir = Split-Path -Parent $MenuSettings
+    if ($dir -and -not (Test-Path -LiteralPath $dir)) { [void](New-Item -ItemType Directory -Force -Path $dir) }
+    $tmp = $MenuSettings + '.tmp'
+    [System.IO.File]::WriteAllText($tmp, (($out -join "`r`n") + "`r`n"), [System.Text.Encoding]::ASCII)
+    Move-Item -LiteralPath $tmp -Destination $MenuSettings -Force
+    $script:MenuSnap = Get-MenuFileEntries
+    $script:MenuStamp = Get-MenuFileStamp
+    return 'written'
+}
+
+# one option takes a value from the menu file; remembers the old one (for "Use window values") when $mark
+function Set-OptFromMenu([string]$oid, [string]$val, [bool]$mark, [string]$why) {
+    $o = $null; foreach ($x in $Model.options) { if ($x.id -eq $oid) { $o = $x; break } }
+    if (-not $o -or $o.kind -eq 'special') { return $false }
+    if ($o.kind -eq 'toggle') { if (IsOn $val) { $val = '1' } else { $val = '0' } }
+    elseif ($o.kind -eq 'number') { if ($val -ne '' -and -not (Test-Val $o $val)) { return $false } }
+    elseif ($o.kind -eq 'choice') {
+        $found = $false; foreach ($x in $o.values) { if (ValEq $x.value $val) { $val = $x.value; $found = $true; break } }
+        if (-not $found) { $o.values += , @{ value = $val; label = ($(if ($val -eq '') { '(none)' } else { $val }) + ' (from in-game menu)'); env = @() } }
+    }
+    if (ValEq $script:Vals[$oid] $val) { return $false }
+    if ($mark -and -not $script:FromMenu.ContainsKey($oid)) { $script:FromMenu[$oid] = @{ was = [string]$script:Vals[$oid]; why = $why } }
+    $script:Vals[$oid] = $val
+    return $true
+}
+
+# Reads menu-settings.txt and makes this window show what the game will use. $onlyChanged: only the keys that differ from the last snapshot
+# (a reload while the window is open). Returns how many options changed.
+function Import-MenuSettings([bool]$onlyChanged) {
+    if ($Model.menu.keys.Count -eq 0) { return 0 }
+    $entries = Get-MenuFileEntries
+    $changedKeys = @{}
+    foreach ($k in $entries.Keys) {
+        if (-not ($Model.menu.keys -contains $k)) { continue }
+        if ($onlyChanged -and $script:MenuSnap.Contains($k) -and $script:MenuSnap[$k] -eq $entries[$k]) { continue }
+        $changedKeys[$k] = $true
+    }
+    $script:MenuSnap = $entries
+    $script:MenuStamp = Get-MenuFileStamp
+    if ($changedKeys.Count -eq 0) { return 0 }
+    $n = 0
+    $cur = Get-MenuValues
+    foreach ($row in $Model.menu.rows) {
+        if ($row.gray) { continue }
+        $present = @($row.vars | Where-Object { $changedKeys.ContainsKey($_) })
+        if ($present.Count -eq 0) { continue }
+        $want = @{}
+        foreach ($v in $row.vars) { if ($changedKeys.ContainsKey($v)) { $want[$v] = [string]$entries[$v] } else { $want[$v] = [string]$cur[$v] } }
+        $eq = $true; foreach ($v in $row.vars) { if (-not (MenuValEq $v $want[$v] $cur[$v])) { $eq = $false; break } }
+        if ($eq) { continue }
+        $why = ($present | ForEach-Object { $_ + '=' + $entries[$_] }) -join ', '
+        $match = $null
+        foreach ($c in $row.choices) {
+            $ok = $true; foreach ($v in $row.vars) { if (-not (MenuValEq $v ([string]$c.menu[$v]) $want[$v])) { $ok = $false; break } }
+            if ($ok) { $match = $c; break }
+        }
+        if ($match) { foreach ($oid in $match.set.Keys) { if (Set-OptFromMenu $oid $match.set[$oid] $true $why) { $n++ } } }
+        else {   # a value no line of the menu offers (hand edit, a flat light "constant:0.70"...): each variable on its own option
+            foreach ($v in $present) {
+                if ($v -eq 'VICTORY_NATIVE_1440P' -or $v -eq 'VICTORY_RENDER_1080P') {
+                    $sx = '4k'
+                    if (-not (MenuValEq 'VICTORY_NATIVE_1440P' '' $want['VICTORY_NATIVE_1440P'])) { $sx = '1440' } elseif (-not (MenuValEq 'VICTORY_RENDER_1080P' '' $want['VICTORY_RENDER_1080P'])) { $sx = '1080to1440' }
+                    if (Set-OptFromMenu 'series_x_picture' $sx $true $why) { $n++ }
+                }
+                elseif ($Model.menu.varOpt.ContainsKey($v)) { if (Set-OptFromMenu $Model.menu.varOpt[$v] $want[$v] $true $why) { $n++ } }
+            }
+        }
+        $cur = Get-MenuValues
+    }
+    return $n
+}
+# "Use window values": the rows taken from the game's menu go back to what this window had saved
+function Revert-MenuMarks {
+    foreach ($id in @($script:FromMenu.Keys)) { $script:Vals[$id] = $script:FromMenu[$id].was }
+    $script:FromMenu = @{}
+}
+function Clear-MenuOverrides {
+    # RESET IN-GAME OVERRIDES: the file is moved aside (menu-settings.<seconds>.bak); PLAY writes it again from the window values.
+    $to = Archive-MenuFile $true
+    $script:MenuSnap = [ordered]@{}; $script:MenuStamp = Get-MenuFileStamp
+    return $to
+}
+function Update-MenuOverrides {
+    $d = $script:Play
+    if (-not $d.lblOv) { return }
+    $n = $script:FromMenu.Count
+    if ($n -eq 0) { $d.lblOv.Text = 'In-game menu (F1): same as this window'; $d.lblOv.ForeColor = (C '#e6e0ee'); $d.btnClearOv.Visible = $false }
+    else { $d.lblOv.Text = 'In-game menu (F1): ' + $n + ' value(s) shown from the game''s menu (marked "from in-game menu")'; $d.lblOv.ForeColor = (C '#ffd27a'); $d.btnClearOv.Visible = $true }
+    if ($d.dock) { Layout-Play $true }
+    if (Get-Command Update-MenuMarks -ErrorAction SilentlyContinue) { Update-MenuMarks }
 }
 function Load-Mouse {
     if (-not (Test-Path -LiteralPath $InputIni)) { return }
@@ -473,6 +852,9 @@ if ($Check) {
         $gtxt = @($Model.groups | ForEach-Object { '{0}={1}' -f $_.id, $_.all.Count }) -join ' '
         Write-Output ("OK: {0} options ({1} from options-extra.json), {2} groups, {3} presets ({4})" -f $Model.options.Count, $Model.extraCount, $Model.groups.Count, $Model.presets.Count, $OptionsFile)
         Write-Output ("groups: " + $gtxt)
+        $na = @($Model.options | Where-Object { -not $_.avail } | ForEach-Object { $_.id })
+        Write-Output ("unavailable (never written): {0}: {1}" -f $na.Count, ($na -join ', '))
+        foreach ($w in $Model.warnings) { Write-Output ("WARNING: " + $w) }
         exit 0
     }
     foreach ($p in $Problems) { Write-Output ("PROBLEM: " + $p) }
@@ -489,8 +871,11 @@ if ($Problems.Count -gt 0) {
 }
 
 Reset-Defaults $Model
-Apply-Preset $Model 'balanced'
+Apply-Preset $Model 'medium'
 Load-State $Model
+# what the game's F1 menu saved (menu-settings.txt) is shown as the game will use it; the preset that lights up is recomputed from the values
+try { [void](Import-MenuSettings $false) } catch { }
+$script:CurPreset = Resolve-CurrentPreset $Model
 
 # ---------------------------------------------------------------- hardware detector (tools\Detect-Hardware.ps1, read-only)
 function Get-DetectorPath {
@@ -542,7 +927,7 @@ function Get-DetectPlan($hw) {
     foreach ($pp in $opts.PSObject.Properties) {
         if (-not $byId.ContainsKey($pp.Name)) { continue }
         $o = $byId[$pp.Name]
-        if ($o.kind -eq 'special' -or $o.risk -ne 'safe' -or (Test-InlineOpt $o)) { continue }
+        if ($o.kind -eq 'special' -or $o.risk -ne 'safe' -or -not $o.avail -or (Test-InlineOpt $o)) { continue }
         if (@('PULAR_PASSES', 'HIDE_CONSOLE', 'USAR_ICONES_PC') -contains $o.name) { continue }
         $v = ToS $pp.Value
         if (-not (Test-Val $o $v)) { continue }
@@ -553,7 +938,7 @@ function Get-DetectPlan($hw) {
 # Preset first, then the detector's values on top. Experimental / needs-test options keep what they had.
 function Apply-Detected($hw) {
     $rec = Prop $hw 'recommendation' $null
-    $presetId = ToS (Prop $rec 'preset' '')
+    $presetId = Resolve-PresetId (ToS (Prop $rec 'preset' ''))
     $keep = @{}
     foreach ($o in $Model.options) { if ($o.kind -ne 'special' -and $o.risk -ne 'safe') { $keep[$o.id] = $script:Vals[$o.id] } }
     if (@($Model.presets | Where-Object { $_.id -eq $presetId }).Count -gt 0) { Apply-Preset $Model $presetId }
@@ -585,7 +970,7 @@ function Get-DetectText($hw, $plan) {
     $dmodel = ToS (Prop $dk 'model' ''); if ($dmodel -ne '') { $dtxt += ' (' + $dmodel + ')' }
     $t += ('  Disk  ' + $dtxt + '  - the drive of the game folder') + $nl + $nl
     $rec = Prop $hw 'recommendation' $null
-    $pid2 = ToS (Prop $rec 'preset' '')
+    $pid2 = Resolve-PresetId (ToS (Prop $rec 'preset' ''))
     $t += 'RECOMMENDED' + $nl
     $t += ('  Preset: ' + (Get-PresetLabel $pid2) + ' (' + $pid2 + ')') + $nl
     $t += ('  Plus ' + @($plan).Count + ' safe settings adjusted for this PC (resolution, texture budget, threads, shader warm-up...)') + $nl
@@ -603,7 +988,8 @@ function Get-DetectText($hw, $plan) {
 if ($Headless) {
     if ($Preset) {
         $ids = @($Model.presets | ForEach-Object { $_.id })
-        if ($ids -notcontains $Preset) { Write-Output "Unknown preset '$Preset' (known: $($ids -join ', '))"; exit 2 }
+        $Preset = Resolve-PresetId $Preset
+        if ($ids -notcontains $Preset) { Write-Output "Unknown preset '$Preset' (known: $($ids -join ', '); old names performance, balanced, quality, ultra also work)"; exit 2 }
         Apply-Preset $Model $Preset
     }
     if ($Detect) {
@@ -612,9 +998,11 @@ if ($Headless) {
         $dn = Apply-Detected $dr.hw
         Write-Output ('Detected: preset=' + $script:CurPreset + ', ' + $dn + ' settings applied')
     }
+    $script:CurPreset = Resolve-CurrentPreset $Model
     Save-State $Model
     Save-Env $Model
-    Write-Output "Wrote $StatePath and $EnvPath"
+    $ms = Save-MenuSettings
+    Write-Output "Wrote $StatePath and $EnvPath; in-game menu file $MenuSettings ($ms); preset=$($script:CurPreset)"
     exit 0
 }
 
@@ -637,7 +1025,7 @@ public static class Backdrop {
         if (Src == null || sz.Width < 8 || sz.Height < 8) { Cache = null; return; }
         Bitmap b = new Bitmap(sz.Width, sz.Height);
         using (Graphics g = Graphics.FromImage(b)) {
-            g.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.HighQualityBicubic;
+            g.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.HighQualityBilinear;
             double k = Math.Max((double)sz.Width / Src.Width, (double)sz.Height / Src.Height);
             int w = (int)Math.Ceiling(Src.Width * k), h = (int)Math.Ceiling(Src.Height * k);
             g.DrawImage(Src, (sz.Width - w) / 2, (sz.Height - h) / 2, w, h);
@@ -656,8 +1044,108 @@ public static class Backdrop {
 }
 public class FreakPanel : Panel {
     public int Alpha = 0; public Color Tint = Color.FromArgb(8, 14, 34);
+    public int GradA0 = -1, GradA1 = 0, GradA2 = 0; public float GradPos = 0.2f; public Color GradTint = Color.FromArgb(12, 6, 22);
     public FreakPanel() { SetStyle(ControlStyles.OptimizedDoubleBuffer | ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true); }
-    protected override void OnPaintBackground(PaintEventArgs e) { Backdrop.Paint(this, e.Graphics, Alpha, Tint); }
+    protected override void OnPaintBackground(PaintEventArgs e) {
+        Backdrop.Paint(this, e.Graphics, Alpha, Tint);
+        if (GradA0 >= 0 && Height > 2 && Width > 0) {
+            Rectangle r = new Rectangle(0, 0, Width, Height);
+            using (System.Drawing.Drawing2D.LinearGradientBrush lb = new System.Drawing.Drawing2D.LinearGradientBrush(new Rectangle(0, -1, Width, Height + 2), Color.FromArgb(GradA0, GradTint), Color.FromArgb(GradA2, GradTint), 90f)) {
+                System.Drawing.Drawing2D.ColorBlend cb = new System.Drawing.Drawing2D.ColorBlend(3);
+                cb.Positions = new float[] { 0f, GradPos, 1f };
+                cb.Colors = new Color[] { Color.FromArgb(GradA0, GradTint), Color.FromArgb(GradA1, GradTint), Color.FromArgb(GradA2, GradTint) };
+                lb.InterpolationColors = cb;
+                e.Graphics.FillRectangle(lb, r);
+            }
+        }
+    }
+}
+public class RoundBtn : Control {
+    public int Radius = 9; public bool Gradient; public Color C1 = Color.FromArgb(232, 68, 122), C2 = Color.FromArgb(245, 136, 58);
+    public Color Border = Color.Transparent; public Image Icon; public bool Hot, Down;
+    public RoundBtn() {
+        SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw | ControlStyles.SupportsTransparentBackColor | ControlStyles.Selectable, true);
+        TabStop = true; Cursor = Cursors.Hand; Size = new Size(100, 34); Font = new Font("Segoe UI Semibold", 10f);
+    }
+    public void PerformClick() { if (Enabled) OnClick(EventArgs.Empty); }
+    protected override void OnMouseEnter(EventArgs e) { Hot = true; Invalidate(); base.OnMouseEnter(e); }
+    protected override void OnMouseLeave(EventArgs e) { Hot = false; Down = false; Invalidate(); base.OnMouseLeave(e); }
+    protected override void OnMouseDown(MouseEventArgs e) { if (e.Button == MouseButtons.Left) { Down = true; Focus(); Invalidate(); } base.OnMouseDown(e); }
+    protected override void OnMouseUp(MouseEventArgs e) { bool was = Down; Down = false; Invalidate(); base.OnMouseUp(e); if (was && e.Button == MouseButtons.Left && ClientRectangle.Contains(e.Location)) PerformClick(); }
+    protected override void OnGotFocus(EventArgs e) { Invalidate(); base.OnGotFocus(e); }
+    protected override void OnLostFocus(EventArgs e) { Invalidate(); base.OnLostFocus(e); }
+    protected override void OnEnabledChanged(EventArgs e) { Invalidate(); base.OnEnabledChanged(e); }
+    protected override bool IsInputKey(Keys k) { return k == Keys.Enter || k == Keys.Space || base.IsInputKey(k); }
+    protected override void OnKeyDown(KeyEventArgs e) { if (e.KeyCode == Keys.Space || e.KeyCode == Keys.Enter) { PerformClick(); e.Handled = true; } base.OnKeyDown(e); }
+    public static System.Drawing.Drawing2D.GraphicsPath Round(RectangleF r, float rad) {
+        System.Drawing.Drawing2D.GraphicsPath gp = new System.Drawing.Drawing2D.GraphicsPath(); float d = rad * 2;
+        if (d > r.Height) d = r.Height; if (d > r.Width) d = r.Width;
+        gp.AddArc(r.X, r.Y, d, d, 180, 90); gp.AddArc(r.Right - d, r.Y, d, d, 270, 90);
+        gp.AddArc(r.Right - d, r.Bottom - d, d, d, 0, 90); gp.AddArc(r.X, r.Bottom - d, d, d, 90, 90); gp.CloseFigure(); return gp;
+    }
+    static Color Mix(Color c, int add) { return Color.FromArgb(c.A, Math.Min(255, Math.Max(0, c.R + add)), Math.Min(255, Math.Max(0, c.G + add)), Math.Min(255, Math.Max(0, c.B + add))); }
+    protected override void OnPaint(PaintEventArgs e) {
+        Graphics g = e.Graphics; g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias; g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.ClearTypeGridFit;
+        RectangleF r = new RectangleF(0.5f, 0.5f, Width - 2, Height - 2);
+        int lift = Hot ? 18 : 0; if (Down) lift = -14;
+        using (System.Drawing.Drawing2D.GraphicsPath gp = Round(r, Radius)) {
+            if (Gradient) {
+                using (System.Drawing.Drawing2D.LinearGradientBrush lb = new System.Drawing.Drawing2D.LinearGradientBrush(new RectangleF(0, 0, Width, Height + 1), Mix(C1, lift), Mix(C2, lift), 0f)) g.FillPath(lb, gp);
+            } else {
+                Color bc = BackColor; if (bc.A > 0) using (SolidBrush b = new SolidBrush(Mix(bc, lift))) g.FillPath(b, gp);
+            }
+            if (Border.A > 0) using (Pen p = new Pen(Border, 1f)) g.DrawPath(p, gp);
+            if (Focused) using (Pen p = new Pen(Color.FromArgb(235, 255, 255, 255), 1.5f)) using (System.Drawing.Drawing2D.GraphicsPath g2 = Round(new RectangleF(2.5f, 2.5f, Width - 6, Height - 6), Math.Max(2, Radius - 2))) g.DrawPath(p, g2);
+        }
+        float tx = 0, tw = Width;
+        if (Icon != null) { int iy = (Height - Icon.Height) / 2; g.DrawImage(Icon, 10, iy, Icon.Width, Icon.Height); tx = Icon.Width + 12; tw = Width - tx; }
+        using (StringFormat sf = new StringFormat()) {
+            sf.Alignment = StringAlignment.Center; sf.LineAlignment = StringAlignment.Center; sf.Trimming = StringTrimming.EllipsisCharacter; sf.FormatFlags = StringFormatFlags.NoWrap;
+            Color fc = Enabled ? ForeColor : Color.FromArgb(120, ForeColor);
+            using (SolidBrush tb = new SolidBrush(fc)) g.DrawString(Text, Font, tb, new RectangleF(tx, 0, tw, Height + 1), sf);
+        }
+    }
+}
+public class NavTab : Control {
+    public bool Active, Hot; public Color Accent = Color.FromArgb(232, 68, 122);
+    public NavTab() {
+        SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw | ControlStyles.SupportsTransparentBackColor | ControlStyles.Selectable, true);
+        TabStop = true; Cursor = Cursors.Hand; BackColor = Color.Transparent; Font = new Font("Segoe UI Semibold", 10.5f);
+    }
+    public void FitWidth() { Size s = TextRenderer.MeasureText(Text, Font, new Size(600, 40), TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix); Width = s.Width + 14; }
+    protected override void OnMouseEnter(EventArgs e) { Hot = true; Invalidate(); base.OnMouseEnter(e); }
+    protected override void OnMouseLeave(EventArgs e) { Hot = false; Invalidate(); base.OnMouseLeave(e); }
+    protected override void OnGotFocus(EventArgs e) { Invalidate(); base.OnGotFocus(e); }
+    protected override void OnLostFocus(EventArgs e) { Invalidate(); base.OnLostFocus(e); }
+    protected override bool IsInputKey(Keys k) { return k == Keys.Enter || k == Keys.Space || base.IsInputKey(k); }
+    protected override void OnKeyDown(KeyEventArgs e) { if (e.KeyCode == Keys.Space || e.KeyCode == Keys.Enter) { OnClick(EventArgs.Empty); e.Handled = true; } base.OnKeyDown(e); }
+    protected override void OnMouseUp(MouseEventArgs e) { base.OnMouseUp(e); if (e.Button == MouseButtons.Left && ClientRectangle.Contains(e.Location)) OnClick(EventArgs.Empty); }
+    protected override void OnPaint(PaintEventArgs e) {
+        Graphics g = e.Graphics; g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.ClearTypeGridFit; g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+        Color fc = Active ? Color.White : (Hot ? Color.White : Color.FromArgb(222, 226, 236));
+        Size s = TextRenderer.MeasureText(Text, Font, new Size(600, 40), TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix);
+        int x = (Width - s.Width) / 2, y = (Height - s.Height) / 2 - 3;
+        TextRenderer.DrawText(g, Text, Font, new Point(x, y), fc, TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix);
+        if (Active) using (SolidBrush b = new SolidBrush(Accent)) g.FillRectangle(b, x - 1, Height - 9, s.Width + 2, 3);
+        else if (Hot) using (SolidBrush b = new SolidBrush(Color.FromArgb(110, Accent))) g.FillRectangle(b, x, Height - 9, s.Width, 2);
+        if (Focused) using (Pen p = new Pen(Color.FromArgb(160, 255, 255, 255))) { p.DashStyle = System.Drawing.Drawing2D.DashStyle.Dot; g.DrawRectangle(p, 1, 3, Width - 3, Height - 8); }
+    }
+}
+public class Pill : Control {
+    public Pill() {
+        SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw | ControlStyles.SupportsTransparentBackColor, true);
+        BackColor = Color.Transparent; Font = new Font("Segoe UI Semibold", 8.5f); ForeColor = Color.White; Height = 26;
+    }
+    public void FitWidth() { Size s = TextRenderer.MeasureText(Text, Font, new Size(600, 40), TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix); Width = s.Width + 26; }
+    protected override void OnPaint(PaintEventArgs e) {
+        Graphics g = e.Graphics; g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias; g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.ClearTypeGridFit;
+        using (System.Drawing.Drawing2D.GraphicsPath gp = RoundBtn.Round(new RectangleF(0.5f, 0.5f, Width - 2, Height - 2), 7)) {
+            using (SolidBrush b = new SolidBrush(Color.FromArgb(185, 20, 14, 30))) g.FillPath(b, gp);
+            using (Pen p = new Pen(Color.FromArgb(120, 255, 255, 255), 1f)) g.DrawPath(p, gp);
+        }
+        Size s = TextRenderer.MeasureText(Text, Font, new Size(600, 40), TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix);
+        TextRenderer.DrawText(g, Text, Font, new Point((Width - s.Width) / 2, (Height - s.Height) / 2), ForeColor, TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix);
+    }
 }
 public class FreakFlow : FlowLayoutPanel {
     public int Alpha = 0; public Color Tint = Color.FromArgb(8, 14, 34);
@@ -667,7 +1155,7 @@ public class FreakFlow : FlowLayoutPanel {
     protected override void OnMouseWheel(MouseEventArgs me) { base.OnMouseWheel(me); Invalidate(true); }
 }
 public class InfoButton : Control {
-    public bool Hot; public Color Accent = Color.FromArgb(61, 139, 255);
+    public bool Hot; public Color Accent = Color.FromArgb(232, 68, 122);
     public InfoButton() {
         SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw | ControlStyles.SupportsTransparentBackColor | ControlStyles.Selectable | ControlStyles.StandardClick, true);
         Size = new Size(18, 18); TabStop = true; Cursor = Cursors.Hand; BackColor = Color.Transparent;
@@ -682,12 +1170,12 @@ public class InfoButton : Control {
         Graphics g = e.Graphics;
         g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias; g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
         Rectangle r = new Rectangle(1, 1, Width - 3, Height - 3);
-        Color fill = Hot ? Color.FromArgb(135, 185, 255) : Accent;
+        Color fill = Hot ? Color.FromArgb(245, 136, 58) : Accent;
         using (SolidBrush b = new SolidBrush(fill)) g.FillEllipse(b, r);
         if (Focused) using (Pen p = new Pen(Color.White, 1.6f)) g.DrawEllipse(p, r);
         using (Font f = new Font("Segoe UI", 8.5f, FontStyle.Bold)) using (StringFormat sf = new StringFormat()) {
             sf.Alignment = StringAlignment.Center; sf.LineAlignment = StringAlignment.Center;
-            using (SolidBrush tb = new SolidBrush(Hot ? Color.FromArgb(12, 24, 56) : Color.White))
+            using (SolidBrush tb = new SolidBrush(Hot ? Color.FromArgb(40, 16, 8) : Color.White))
                 g.DrawString("i", f, tb, new RectangleF(0, 0, Width, Height + 1), sf);
         }
     }
@@ -696,13 +1184,18 @@ public class InfoButton : Control {
 Load-Mouse
 
 function C($hex) { return [System.Drawing.ColorTranslator]::FromHtml($hex) }
-$cBg = C '#1b1d23'; $cPanel = C '#23262e'; $cCard = C '#2b2f3a'; $cText = C '#eceff4'; $cGrey = C '#d2d8e4'
-$cSel = C '#34445f'; $cAccent = C '#3d8bff'; $cTag = C '#9ccaff'; $cAmber = C '#f5b13d'; $cGreen = C '#2ea44f'; $cLine = C '#3a3f4c'
+$cBg = C '#17121f'; $cPanel = C '#211a2c'; $cCard = C '#2f2639'; $cText = C '#f3eef6'; $cGrey = C '#d6cfe0'
+$cSel = C '#5a2c4c'; $cAccent = C '#e8447a'; $cOrange = C '#f5883a'; $cTag = C '#ffb48a'; $cAmber = C '#f5b13d'; $cGreen = C '#2ea44f'; $cLine = C '#4a3f58'; $cRed = C '#ff5d5d'
 $fUi = New-Object System.Drawing.Font('Segoe UI', 9.5)
 $fSmall = New-Object System.Drawing.Font('Segoe UI', 8.5)
 $fBold = New-Object System.Drawing.Font('Segoe UI Semibold', 10)
 $fTitle = New-Object System.Drawing.Font('Segoe UI Semibold', 17)
 $fBig = New-Object System.Drawing.Font('Segoe UI Semibold', 14)
+$fBrand = New-Object System.Drawing.Font('Segoe UI Black', 15)
+$fCap = New-Object System.Drawing.Font('Segoe UI Semibold', 8.5)
+$fSmallB = New-Object System.Drawing.Font('Segoe UI Semibold', 9)
+$fPlay = New-Object System.Drawing.Font('Segoe UI Black', 15)
+$fStatus = New-Object System.Drawing.Font('Segoe UI Semibold', 11)
 $arrDown = [string][char]0x25BE
 $arrUp = [string][char]0x25B4
 
@@ -779,7 +1272,7 @@ function Style-Button($b, $bg, $fg) {
 }
 
 $form = New-Object System.Windows.Forms.Form
-$form.Text = $AppTitle
+$form.Text = 'Freakshow'
 $form.AutoScaleDimensions = New-Object System.Drawing.SizeF(96, 96)
 $form.AutoScaleMode = 'Dpi'
 $form.ClientSize = New-Object System.Drawing.Size(980, 720)
@@ -791,13 +1284,12 @@ $form.BackColor = $cBg; $form.ForeColor = $cText; $form.Font = $fUi
 $lblMode = New-Label '' $fBold (C '#a9d0ff')
 $presetButtons = @{}
 function Refresh-PresetUi {
-    $txt = 'Custom'
-    foreach ($p in $Model.presets) {
-        $b = $presetButtons[$p.id]
-        if ($p.id -eq $script:CurPreset) { $b.BackColor = $cAccent; $b.ForeColor = [System.Drawing.Color]::White; $txt = 'Preset: ' + $p.label }
-        else { $b.BackColor = $cCard; $b.ForeColor = $cText }
+    foreach ($k in @($presetButtons.Keys)) {
+        $b = $presetButtons[$k]
+        if ($k -eq $script:CurPreset) { $b.BackColor = $cAccent; $b.ForeColor = [System.Drawing.Color]::White; $b.Border = [System.Drawing.Color]::Transparent }
+        else { $b.BackColor = [System.Drawing.Color]::FromArgb(200, 24, 18, 34); $b.ForeColor = $cText; $b.Border = (C '#7a6c8a') }
+        $b.Invalidate()
     }
-    $lblMode.Text = $txt
 }
 # after a manual change: keep the current preset only if the values still match it, else pick a matching one, else Custom
 function Sync-Preset {
@@ -827,11 +1319,12 @@ function Refresh-Groups {
         if (-not $ui) { continue }
         $m = Get-GroupMatch $g
         foreach ($b in $ui.btns) {
-            if ($b.Tag -eq $m) { $b.BackColor = $cAccent; $b.ForeColor = [System.Drawing.Color]::White }
-            else { $b.BackColor = $cCard; $b.ForeColor = $cText }
+            if ($b.Tag -eq $m) { $b.BackColor = $cAccent; $b.ForeColor = [System.Drawing.Color]::White; $b.Border = [System.Drawing.Color]::Transparent }
+            else { $b.BackColor = $cCard; $b.ForeColor = $cText; $b.Border = $cLine }
         }
         if ($m -eq '') { $ui.status.Text = '- custom (see Details)' } else { $ui.status.Text = '' }
     }
+    Update-Chips
 }
 function Mark-Custom {
     Sync-Preset
@@ -839,7 +1332,7 @@ function Mark-Custom {
 }
 function Update-Requires {
     foreach ($o in $Model.options) {
-        if ($o.requires -ne '' -and $script:RowRight.ContainsKey($o.id)) {
+        if ($o.requires -ne '' -and $o.avail -and $script:RowRight.ContainsKey($o.id)) {
             $en = IsOn $script:Vals[$o.requires]
             foreach ($p in $script:RowRight[$o.id]) { $p.Enabled = $en }
         }
@@ -897,14 +1390,23 @@ function New-Row($o, [bool]$showName) {
     $row.Controls.Add($lbl)
     $helpLbl = $null; $nl = $null
     $tipText = $o.help
+    if (-not $o.avail) { $tipText = $o.note + "`r`n`r`n" + $tipText }
     if ($o.name -ne '') { $tipText += "`r`n`r`nVariable: " + $o.name }
     if ($o.risk -ne 'safe') { $tipText += "`r`nRisk: " + $o.risk }
     $info = New-Info $tipText
     $row.Controls.Add($info)
+    $stateTxt = ''
+    if (-not $o.avail) { $stateTxt = $o.note.Split(':')[0].Trim().ToUpperInvariant() }
     if ($showName) {
         $gl = $o.group
         if ($script:GroupById.ContainsKey($o.group)) { $gl = $script:GroupById[$o.group].label }
-        $nl = New-Label ('variable: ' + $o.name + '   (id: ' + $id + ')   group: ' + $gl) $fSmall (C '#8e98aa')
+        $pre = ''; if ($stateTxt -ne '') { $pre = '[' + $stateTxt + ']   ' }
+        $nl = New-Label ($pre + 'variable: ' + $o.name + '   (id: ' + $id + ')   group: ' + $gl) $fSmall (C '#8e98aa')
+        if ($stateTxt -ne '') { $nl.ForeColor = $cAmber }
+        $row.Controls.Add($nl)
+    }
+    elseif ($stateTxt -ne '') {
+        $nl = New-Label $stateTxt $fSmallB $cAmber
         $row.Controls.Add($nl)
     }
     $right = New-Object System.Windows.Forms.FlowLayoutPanel
@@ -973,16 +1475,28 @@ function New-Row($o, [bool]$showName) {
         $cmb = New-Object System.Windows.Forms.ComboBox
         $cmb.DropDownStyle = 'DropDownList'; $cmb.Width = 250; $cmb.BackColor = $cCard; $cmb.ForeColor = $cText; $cmb.FlatStyle = 'Flat'
         foreach ($v in $o.values) { [void]$cmb.Items.Add($v.label) }
-        $vals = @($o.values | ForEach-Object { $_.value })
+        $vals = New-Object System.Collections.ArrayList
+        foreach ($x in $o.values) { [void]$vals.Add([string]$x.value) }
         $right.Controls.Add($cmb)
         $cmb.add_SelectedIndexChanged(({
             if ($cmb.SelectedIndex -ge 0) { User-Change $id $vals[$cmb.SelectedIndex] }
         }.GetNewClosure()))
-        Add-Setter $id ({ param($v) $cmb.SelectedIndex = [array]::IndexOf($vals, [string]$v) }.GetNewClosure())
+        Add-Setter $id ({ param($v)
+            if ($vals.IndexOf([string]$v) -lt 0) { [void]$vals.Add([string]$v); [void]$cmb.Items.Add($(if ([string]$v -eq '') { '(none)' } else { [string]$v }) + ' (from in-game menu)') }
+            $cmb.SelectedIndex = $vals.IndexOf([string]$v) }.GetNewClosure())
         $ctl = $cmb
     }
-    if ($o.effect -ne '' -and $effectText.ContainsKey($o.effect)) { Add-Tag $right $effectText[$o.effect] $cTag }
-    if ($o.risk -ne 'safe') { Add-Tag $right $o.risk $cAmber }
+    if ($o.avail) { $right.Controls.Add((New-MarkLabel @($id))) }
+    if ($o.avail) {   # greyed rows carry no tags (the tooltip has the risk)
+        if ($o.effect -ne '' -and $effectText.ContainsKey($o.effect)) { Add-Tag $right $effectText[$o.effect] $cTag }
+        if ($o.risk -ne 'safe') { Add-Tag $right $o.risk $cAmber }
+    }
+    if (-not $o.avail) {   # greyed: cannot be changed, never written; the tooltip says why
+        $right.Enabled = $false
+        $lbl.ForeColor = (C '#9b94a8')
+        $nt = $o.note
+        foreach ($tc in @($row, $lbl, $right, $nl)) { if ($tc) { $tips.SetToolTip($tc, $nt) } }
+    }
     if (-not $script:RowRight.ContainsKey($id)) { $script:RowRight[$id] = New-Object System.Collections.ArrayList }
     [void]$script:RowRight[$id].Add($right)
     $row.Tag = @{ opt = $o; help = $helpLbl; lbl = $lbl; nl = $nl; right = $right; info = $info }
@@ -1022,18 +1536,18 @@ function New-GroupCard($g) {
     $btns = New-Object System.Collections.ArrayList
     $gid = $g.id
     foreach ($m in $g.modes) {
-        $b = New-Object System.Windows.Forms.Button
+        $b = New-Object RoundBtn
         $txt = Get-ModeLabel $g $m
         $b.Text = $txt; $b.Tag = $m
         $b.Size = New-Object System.Drawing.Size(([System.Windows.Forms.TextRenderer]::MeasureText($txt, $fBold).Width + 26), 30)
-        Style-Button $b $cCard $cText; $b.Font = $fBold
+        $b.BackColor = $cCard; $b.ForeColor = $cText; $b.Border = $cLine; $b.Font = $fBold
         $mode = $m
         $b.add_Click(({ Apply-GroupMode $gid $mode }.GetNewClosure()))
         $card.Controls.Add($b); [void]$btns.Add($b)
     }
-    $det = New-Object System.Windows.Forms.Button
+    $det = New-Object RoundBtn
     $det.Text = 'Details ' + $arrDown; $det.Size = New-Object System.Drawing.Size(96, 30)
-    Style-Button $det $cCard $cText
+    $det.BackColor = $cCard; $det.ForeColor = $cText; $det.Border = $cLine
     $card.Controls.Add($det)
     $detail = New-Object FreakPanel
     $detail.Alpha = 0; $detail.BackColor = $cBg; $detail.Visible = $false
@@ -1151,15 +1665,20 @@ function New-PromptImage([string]$kind) {
     $g.Dispose()
     return $bmp
 }
-function New-PromptCard([string]$value, [string]$title, [int]$x) {
+$script:PromptImgCache = @{}
+function Get-PromptImage([string]$kind) {
+    if (-not $script:PromptImgCache.ContainsKey($kind)) { $script:PromptImgCache[$kind] = New-PromptImage $kind }
+    return $script:PromptImgCache[$kind]
+}
+function New-PromptCard([string]$value, [string]$title, [int]$cw, [int]$ch) {
     $c = New-Object System.Windows.Forms.Panel
-    $c.Size = New-Object System.Drawing.Size(260, 118); $c.Location = New-Object System.Drawing.Point($x, 34)
+    $c.Size = New-Object System.Drawing.Size($cw, $ch)
     $c.BackColor = $cCard; $c.Cursor = 'Hand'
     $st = @{ sel = $false }
-    $lb = New-Label $title $fBold $cText; $lb.Location = New-Object System.Drawing.Point(10, 6); $lb.Cursor = 'Hand'
+    $lb = New-Label $title $fSmallB $cText; $lb.Location = New-Object System.Drawing.Point(10, 6); $lb.Cursor = 'Hand'
     $pb = New-Object System.Windows.Forms.PictureBox
-    $pb.Image = New-PromptImage $value; $pb.SizeMode = 'CenterImage'; $pb.BackColor = [System.Drawing.Color]::Transparent
-    $pb.Size = New-Object System.Drawing.Size(244, 80); $pb.Location = New-Object System.Drawing.Point(8, 32); $pb.Cursor = 'Hand'
+    $pb.Image = Get-PromptImage $value; $pb.SizeMode = 'Zoom'; $pb.BackColor = [System.Drawing.Color]::Transparent
+    $pb.Size = New-Object System.Drawing.Size(($cw - 16), ($ch - 34)); $pb.Location = New-Object System.Drawing.Point(8, 28); $pb.Cursor = 'Hand'
     $c.Controls.Add($lb); $c.Controls.Add($pb)
     $c.add_Paint(({
         param($s, $e)
@@ -1172,19 +1691,17 @@ function New-PromptCard([string]$value, [string]$title, [int]$x) {
     $c.Tag = @{ st = $st }
     return $c
 }
-function New-InlineCard {
-    $card = New-Object FreakPanel
-    $card.Alpha = 192; $card.BackColor = $cPanel; $card.Height = 160; $card.Width = 900
-    $card.Margin = New-Object System.Windows.Forms.Padding(0, 0, 0, 6)
+# Xbox / PC picture cards + Hide console window. Used on the PLAY tab (compact) and on the SYSTEM tab (bigger).
+function New-PromptsBlock($parent, [int]$cw, [int]$ch) {
     $byId = @{}; foreach ($o in $Model.options) { $byId[$o.id] = $o }
-    $lblP = New-Label 'On-screen buttons' $fBold $cText; $lblP.Location = New-Object System.Drawing.Point(14, 8); $card.Controls.Add($lblP)
+    $lblP = New-Label 'ON-SCREEN BUTTONS' $fCap $cGrey; $parent.Controls.Add($lblP)
     $ptip = 'Choose the button prompts shown in the game: Xbox controller buttons (default) or PC keyboard and mouse icons. The PC icons need a one-time preparation done automatically at start (takes a moment, needs the game on an NTFS drive). No FPS effect.'
     if ($byId.ContainsKey('prompts') -and $byId['prompts'].help -ne '') { $ptip = $byId['prompts'].help }
     $ptip += "`r`n`r`nVariable: USAR_ICONES_PC (0 = Xbox, 1 = PC)"
-    $infoP = New-Info $ptip; $infoP.Location = New-Object System.Drawing.Point(($lblP.Right + 6), 10); $card.Controls.Add($infoP)
-    $cx = New-PromptCard 'xbox' 'Xbox buttons' 14
-    $cp = New-PromptCard 'pc' 'PC keyboard icons' 286
-    $card.Controls.Add($cx); $card.Controls.Add($cp)
+    $infoP = New-Info $ptip; $parent.Controls.Add($infoP)
+    $cx = New-PromptCard 'xbox' 'Xbox buttons' $cw $ch
+    $cp = New-PromptCard 'pc' 'PC keyboard icons' $cw $ch
+    $parent.Controls.Add($cx); $parent.Controls.Add($cp)
     $cxs = $cx.Tag.st; $cps = $cp.Tag.st
     Add-Setter 'prompts' ({
         param($v)
@@ -1200,40 +1717,95 @@ function New-InlineCard {
         $chk.BackColor = [System.Drawing.Color]::Transparent
         $chk.add_CheckedChanged({ if ($chk.Checked) { User-Change 'hide_console' '1' } else { User-Change 'hide_console' '0' } }.GetNewClosure())
         Add-Setter 'hide_console' ({ param($v) $chk.Checked = ($v -eq '1') }.GetNewClosure())
-        $card.Controls.Add($chk)
+        $parent.Controls.Add($chk)
         $htip = $byId['hide_console'].help
         if ($htip -eq '') { $htip = 'Hidden: silent start, progress and errors go to logs\ultimo.log. Reopen settings with Freak-Settings.cmd.' }
         $chkInfo = New-Info ($htip + "`r`n`r`nVariable: HIDE_CONSOLE")
-        $card.Controls.Add($chkInfo)
+        $parent.Controls.Add($chkInfo)
     }
-    $bm = New-Object System.Windows.Forms.Button
-    $bm.Text = 'Mouse aiming...'; $bm.Size = New-Object System.Drawing.Size(160, 34)
-    Style-Button $bm $cAccent ([System.Drawing.Color]::White); $bm.Font = $fBold
-    $bm.add_Click({ Show-MouseDialog })
-    $card.Controls.Add($bm)
-    $bmInfo = New-Info 'Opens the mouse aiming window: the mouse moves the game''s right stick (camera). Set sensitivity, camera boost, deadzone, invert Y, enable it and choose the on/off key, with a 3D simulator that uses the same formula as the emulator. Saved to input.ini.'
-    $card.Controls.Add($bmInfo)
-    $card.Controls.Add($lblMouseSummary); $lblMouseSummary.AutoSize = $true
-    Update-MouseSummary
-    $extra = New-Object System.Collections.ArrayList
-    $card.Tag = @{ inline = $true; chk = $chk; chkInfo = $chkInfo; bm = $bm; bmInfo = $bmInfo; extra = $extra }
+    return @{ title = $lblP; info = $infoP; cx = $cx; cp = $cp; chk = $chk; chkInfo = $chkInfo }
+}
+
+$script:ToolLayout = {
+    param($c, $w)
+    $t = $c.Tag
+    $c.Width = $w
+    $t.btn.Location = New-Object System.Drawing.Point(14, 12)
+    $t.info.Location = New-Object System.Drawing.Point(($t.btn.Right + 8), 22)
+    $t.cap.MaximumSize = New-Object System.Drawing.Size([math]::Max(120, ($w - $t.btn.Right - 60)), 0)
+    $t.cap.Location = New-Object System.Drawing.Point(($t.info.Right + 12), (31 - [int]($t.cap.Height / 2)))
+    $c.Height = [math]::Max(62, ($t.cap.Bottom + 12))
+}
+function New-ToolCard($btn, [string]$infoText, $cap) {
+    $card = New-Object FreakPanel
+    $card.Alpha = 192; $card.BackColor = $cPanel; $card.Height = 62; $card.Width = 900
+    $card.Margin = New-Object System.Windows.Forms.Padding(0, 0, 0, 6)
+    $btn.Size = New-Object System.Drawing.Size(220, 38)
+    $inf = New-Info $infoText
+    $card.Controls.Add($btn); $card.Controls.Add($inf); $card.Controls.Add($cap)
+    $card.Tag = @{ layout = $script:ToolLayout; btn = $btn; info = $inf; cap = $cap }
     return $card
 }
-function Layout-Inline($card, [int]$w) {
-    $t = $card.Tag
-    $card.Width = $w
-    $rx = [math]::Max(560, $w - 12 - 210)
-    if ($t.chk) {
-        $t.chk.Location = New-Object System.Drawing.Point($rx, 36)
-        $t.chkInfo.Location = New-Object System.Drawing.Point(($t.chk.Left + $t.chk.PreferredSize.Width + 6), 39)
+function New-InfoCard([string]$title, [string]$tip) {
+    $card = New-Object FreakPanel
+    $card.Alpha = 192; $card.BackColor = $cPanel; $card.Height = 200; $card.Width = 900
+    $card.Margin = New-Object System.Windows.Forms.Padding(0, 0, 0, 6)
+    $t = New-Label $title $fBold $cText; $t.Location = New-Object System.Drawing.Point(14, 8); $card.Controls.Add($t)
+    $i = New-Info $tip; $i.Location = New-Object System.Drawing.Point(($t.Right + 6), 10); $card.Controls.Add($i)
+    return $card
+}
+# SYSTEM tab: Xbox / PC buttons + Hide console (the same two choices as at the bottom of PLAY)
+function New-InterfaceCard {
+    $card = New-InfoCard 'Interface' 'On-screen button icons and the console window. The same two choices are at the bottom of the PLAY tab; changing one here changes it there too.'
+    $blk = New-PromptsBlock $card 260 118
+    $blk.title.Location = New-Object System.Drawing.Point(14, 36)
+    $blk.info.Location = New-Object System.Drawing.Point(($blk.title.Right + 6), 36)
+    $blk.cx.Location = New-Object System.Drawing.Point(14, 58); $blk.cp.Location = New-Object System.Drawing.Point(286, 58)
+    if ($blk.chk) {
+        $blk.chk.Location = New-Object System.Drawing.Point(14, 186)
+        $blk.chkInfo.Location = New-Object System.Drawing.Point(($blk.chk.Left + $blk.chk.PreferredSize.Width + 6), 189)
     }
-    $t.bm.Location = New-Object System.Drawing.Point($rx, 68)
-    $t.bmInfo.Location = New-Object System.Drawing.Point(($rx + 168), 76)
-    $lblMouseSummary.MaximumSize = New-Object System.Drawing.Size([math]::Max(100, ($w - $rx - 10)), 0)
-    $lblMouseSummary.Location = New-Object System.Drawing.Point($rx, 108)
-    $y = 160
-    foreach ($r in $t.extra) { Layout-Row $r ($w - 24); $r.Location = New-Object System.Drawing.Point(12, $y); $y += $r.Height + 4 }
-    $card.Height = $y + 4
+    $card.Height = 224
+    $card.Tag = @{ layout = ({ param($c, $w) $c.Width = $w }) }
+    return $card
+}
+# heading of a "rows" group: the group's label (small caps, accent colour) + its info button
+function New-Heading($g) {
+    $p = New-Object FreakPanel
+    $p.Alpha = 215; $p.BackColor = $cBg; $p.Height = 30; $p.Width = 900
+    $p.Margin = New-Object System.Windows.Forms.Padding(0, 8, 0, 4)
+    $t = New-Label $g.label.ToUpperInvariant() $fSmallB $cTag
+    $t.Location = New-Object System.Drawing.Point(12, 6); $p.Controls.Add($t)
+    if ($g.help -ne '') { $i = New-Info $g.help; $i.Location = New-Object System.Drawing.Point(($t.Right + 8), 5); $p.Controls.Add($i) }
+    $p.Tag = @{ layout = ({ param($c, $w) $c.Width = $w }) }
+    return $p
+}
+# the plain rows of every "rows" group of a tab (heading + one row per option); $slot: 'any' | 'top' | 'rest'
+function Add-RowsGroups($fl, [string]$tabId, [string]$slot) {
+    foreach ($g in $Model.groups) {
+        if (-not $g.rows) { continue }
+        if ((Get-GroupNav $g) -ne $tabId) { continue }
+        if ($slot -eq 'top' -and $g.slot -ne 'top') { continue }
+        if ($slot -eq 'rest' -and $g.slot -eq 'top') { continue }
+        $mine = @($g.all | Where-Object { $_.kind -ne 'special' -and (Get-OptNav $_) -eq $tabId })
+        if ($mine.Count -eq 0) { continue }
+        $fl.Controls.Add((New-Heading $g))
+        foreach ($o in $mine) { $fl.Controls.Add((New-Row $o $false)) }
+    }
+}
+function Show-Simulator {
+    if (Test-Path -LiteralPath $SimPath) {
+        try {
+            $psi = New-Object System.Diagnostics.ProcessStartInfo($SimPath); $psi.UseShellExecute = $true
+            [void][System.Diagnostics.Process]::Start($psi)
+        } catch { [void][System.Windows.Forms.MessageBox]::Show("Could not open the simulator:`r`n" + $_.Exception.Message, $AppTitle) }
+    } else { [void][System.Windows.Forms.MessageBox]::Show("Simulator not found:`r`n" + $SimPath, $AppTitle, 'OK', 'Warning') }
+}
+function Open-Folder([string]$path) {
+    if (-not (Test-Path -LiteralPath $path)) { try { [void](New-Item -ItemType Directory -Force -Path $path) } catch { } }
+    if ($env:FREAK_UI_NOOPEN) { Write-DetectLog ('folder=noopen ' + $path); return }
+    try { [void][System.Diagnostics.Process]::Start('explorer.exe', '"' + $path + '"') }
+    catch { [void][System.Windows.Forms.MessageBox]::Show("Could not open the folder:`r`n" + $_.Exception.Message, $AppTitle, 'OK', 'Warning') }
 }
 
 function New-Flow {
@@ -1250,7 +1822,7 @@ function New-Flow {
             $tg = $c.Tag
             if ($tg -is [hashtable] -and $tg.ContainsKey('lbl')) { Layout-Row $c $w }
             elseif ($tg -is [hashtable] -and $tg.ContainsKey('card')) { Layout-Card $c $w }
-            elseif ($tg -is [hashtable] -and $tg.ContainsKey('inline')) { Layout-Inline $c $w }
+            elseif ($tg -is [hashtable] -and $tg.ContainsKey('layout')) { & $tg.layout $c $w }
             else { $c.Width = $w }
         }
         $f.ResumeLayout($true)
@@ -1258,6 +1830,286 @@ function New-Flow {
     $f.add_Resize($fit)
     $f.Tag = $fit
     return $f
+}
+
+# ----- in-game menu (F1) sync marks, Use window values, the F1 MENU tab and the KEY BINDINGS dialog
+$script:MarkLabels = New-Object System.Collections.ArrayList
+$script:SyncPaused = $false
+$script:InDialog = $false
+$script:BtnReset = $null
+function New-MarkLabel([string[]]$ids) {
+    $l = New-Label 'from in-game menu' $fSmallB $cAmber
+    $l.Margin = New-Object System.Windows.Forms.Padding(8, 6, 0, 0); $l.Visible = $false
+    [void]$script:MarkLabels.Add(@{ ctl = $l; ids = $ids })
+    return $l
+}
+function Update-MenuMarks {
+    foreach ($m in $script:MarkLabels) {
+        $hit = @($m.ids | Where-Object { $script:FromMenu.ContainsKey($_) })
+        if ($hit.Count -gt 0) {
+            $e = $script:FromMenu[$hit[0]]
+            $m.ctl.Visible = $true
+            $tips.SetToolTip($m.ctl, "The game's F1 menu saved " + $e.why + ".`r`nThe game will use it, so this window shows it. Before, this window had: '" + $e.was + "'.`r`nPress PLAY to keep it, or use 'Use window values' on the PLAY tab to put it back.")
+        } else { $m.ctl.Visible = $false }
+    }
+    if ($script:BtnReset) { $script:BtnReset.Text = 'RESET IN-GAME OVERRIDES (' + (Get-MenuOverrideCount) + ' SAVED)' }
+    foreach ($f in @($flows.Values)) { if ($f.Tag -is [scriptblock]) { try { & $f.Tag } catch { } } }
+}
+function Refresh-AfterMenuChange {
+    Push-All
+    $script:CurPreset = Resolve-CurrentPreset $Model
+    Refresh-PresetUi
+    Update-MenuOverrides
+}
+function Invoke-UseWindowValues {
+    if ($script:FromMenu.Count -eq 0) { return }
+    $ans = 'yes'
+    if ($env:FREAK_UI_USEWIN) { $ans = $env:FREAK_UI_USEWIN.ToLowerInvariant() }
+    else { $ans = $(if ([System.Windows.Forms.MessageBox]::Show($form, ("$($script:FromMenu.Count) value(s) were taken from the game's F1 menu.`r`n`r`nPut them back to what this window had saved? When you press PLAY, the window values are written to the game's menu file (the old file is kept as menu-settings.<seconds>.bak)."), $AppTitle, 'YesNo', 'Question') -eq 'Yes') { 'yes' } else { 'no' }) }
+    if ($ans -eq 'yes') { Revert-MenuMarks; Refresh-AfterMenuChange }
+}
+function Invoke-ResetInGame {
+    $n = Get-MenuOverrideCount
+    $ans = 'yes'
+    if ($env:FREAK_UI_USEWIN) { $ans = $env:FREAK_UI_USEWIN.ToLowerInvariant() }
+    else { $ans = $(if ([System.Windows.Forms.MessageBox]::Show($form, ("RESET IN-GAME OVERRIDES: move the game's menu file aside ($n setting(s); archived next to it as menu-settings.<seconds>.bak, nothing is deleted) and put the rows taken from it back to what this window had saved?`r`n`r`nPLAY writes the window values to a new menu file."), $AppTitle, 'YesNo', 'Question') -eq 'Yes') { 'yes' } else { 'no' }) }
+    if ($ans -ne 'yes') { return }
+    try { [void](Clear-MenuOverrides) } catch { [void][System.Windows.Forms.MessageBox]::Show("Could not archive the in-game menu file:`r`n" + $_.Exception.Message, $AppTitle, 'OK', 'Warning') }
+    Revert-MenuMarks
+    Refresh-AfterMenuChange
+}
+# the file changed (the game's F1 menu saved something): show the new values
+function Sync-FromMenuFile {
+    if ($script:SyncPaused -or $script:InDialog -or -not $script:Ready) { return }
+    $n = 0
+    try { $n = Import-MenuSettings $true } catch { }
+    if ($n -gt 0) { Refresh-AfterMenuChange }
+}
+
+# closures (GetNewClosure) do not see $script: variables: they use these
+function Get-OptVal([string]$id) { return [string]$script:Vals[$id] }
+function Get-IsBusy { return [bool]$script:Busy }
+function Set-IsBusy([bool]$b) { $script:Busy = $b }
+function Remove-MenuMark([string]$id) { if ($script:FromMenu.ContainsKey($id)) { $script:FromMenu.Remove($id) } }
+function Set-MouseSens([double]$v) { $script:Mouse.Sens = $v; Update-MouseSummary }
+
+# note panel (title + wrapped text) at the top of a tab
+function New-NotePanel([string]$title, [string]$text) {
+    $card = New-Object FreakPanel
+    $card.Alpha = 192; $card.BackColor = $cPanel; $card.Height = 80; $card.Width = 900
+    $card.Margin = New-Object System.Windows.Forms.Padding(0, 0, 0, 6)
+    $t = New-Label $title $fBold $cText; $t.Location = New-Object System.Drawing.Point(14, 8); $card.Controls.Add($t)
+    $b = New-Label $text $fSmall $cGrey; $b.Location = New-Object System.Drawing.Point(14, 32); $card.Controls.Add($b)
+    $card.Tag = @{ layout = ({ param($c, $w) $c.Width = $w; $bb = $c.Controls[1]; $bb.MaximumSize = New-Object System.Drawing.Size(($w - 28), 0); $c.Height = $bb.Bottom + 10 }) }
+    return $card
+}
+# one line of the F1 menu: its label and its values exactly as the game's menu has them; changing it changes the same options as everywhere else
+function New-MenuRow($mr) {
+    $row = New-Object FreakPanel
+    $row.Alpha = 192; $row.BackColor = $cPanel; $row.Height = 38; $row.Width = 900
+    $row.Margin = New-Object System.Windows.Forms.Padding(0, 0, 0, 6)
+    $lbl = New-Label $mr.label $fBold $cText
+    $row.Controls.Add($lbl)
+    $varsTxt = ''
+    if ($mr.vars.Count -gt 0) { $varsTxt = ($mr.vars -join ', ') } else { $varsTxt = '(none: this line of the game''s menu is listed grey)' }
+    $info = New-Info ($mr.tip + "`r`n`r`nVariable(s) in menu-settings.txt: " + $varsTxt + "`r`nWindow option(s): " + ($mr.options -join ', '))
+    $row.Controls.Add($info)
+    $right = New-Object System.Windows.Forms.FlowLayoutPanel
+    $right.FlowDirection = 'LeftToRight'; $right.WrapContents = $true; $right.AutoSize = $true; $right.BackColor = [System.Drawing.Color]::Transparent
+    $row.Controls.Add($right)
+    $nl = $null
+    if ($mr.gray) {
+        $lbl.ForeColor = (C '#9b94a8')
+        Add-Tag $right 'NOT IMPLEMENTED' $cAmber
+        foreach ($tc in @($row, $lbl, $right)) { $tips.SetToolTip($tc, $mr.tip) }
+        $row.Tag = @{ lbl = $lbl; nl = $null; right = $right; info = $info; opt = $null }
+        return $row
+    }
+    $cmb = New-Object System.Windows.Forms.ComboBox
+    $cmb.DropDownStyle = 'DropDownList'; $cmb.Width = 250; $cmb.BackColor = $cCard; $cmb.ForeColor = $cText; $cmb.FlatStyle = 'Flat'
+    foreach ($c in $mr.choices) { [void]$cmb.Items.Add($c.label) }
+    $right.Controls.Add($cmb)
+    if ($mr.live) { Add-Tag $right 'LIVE' $cTag }
+    $right.Controls.Add((New-MarkLabel $mr.options))
+    if ($mr.only -ne '') { $nl = New-Label '' $fSmallB $cAmber; $row.Controls.Add($nl) }
+    $refresh = ({
+        $was = Get-IsBusy; Set-IsBusy $true
+        try {
+            $idx = -1
+            for ($i = 0; $i -lt $mr.choices.Count; $i++) {
+                $ok = $true
+                foreach ($oid in $mr.choices[$i].set.Keys) { if (-not (ValEq (Get-OptVal $oid) $mr.choices[$i].set[$oid])) { $ok = $false; break } }
+                if ($ok) { $idx = $i; break }
+            }
+            if ($cmb.Items.Count -gt $mr.choices.Count) { $cmb.Items.RemoveAt($cmb.Items.Count - 1) }
+            if ($idx -ge 0) { $cmb.SelectedIndex = $idx }
+            else {   # a value none of the menu's values has: shown as the game's menu shows it (the value itself, or NOT SET / OTHER)
+                $mv = Get-MenuValues
+                $vals = @($mr.vars | ForEach-Object { [string]$mv[$_] })
+                $txt = 'OTHER'
+                if (@($vals | Where-Object { $_ -ne '' }).Count -eq 0) { $txt = 'NOT SET' } elseif ($vals.Count -eq 1) { $txt = $vals[0].ToUpperInvariant() }
+                [void]$cmb.Items.Add($txt); $cmb.SelectedIndex = $cmb.Items.Count - 1
+            }
+            if ($mr.only -ne '') {
+                $en = ((Get-OptVal 'console_profile') -eq $mr.only)
+                $right.Enabled = $en
+                $lbl.ForeColor = $(if ($en) { $cText } else { (C '#9b94a8') })
+                if ($en) { $nl.Text = '' } else { $nl.Text = 'ONLY WITH ' + $mr.only.ToUpperInvariant().Replace('-', ' ') + ' (see CONSOLE)' }
+            }
+        } finally { Set-IsBusy $was }
+    }.GetNewClosure())
+    $cmb.add_SelectedIndexChanged(({
+        if (Get-IsBusy) { return }
+        $i = $cmb.SelectedIndex
+        if ($i -lt 0 -or $i -ge $mr.choices.Count) { return }
+        $c = $mr.choices[$i]
+        foreach ($oid in $c.set.Keys) { Set-Val $oid $c.set[$oid]; Remove-MenuMark $oid }
+        Mark-Custom
+        Update-MenuOverrides
+    }.GetNewClosure()))
+    foreach ($oid in $mr.options) { Add-Setter $oid ({ param($v) & $refresh }.GetNewClosure()) }
+    if ($mr.only -ne '') { Add-Setter 'console_profile' ({ param($v) & $refresh }.GetNewClosure()) }
+    $row.Tag = @{ lbl = $lbl; nl = $nl; right = $right; info = $info; opt = $null }
+    return $row
+}
+function Build-MenuTab($fl) {
+    $fl.Controls.Add((New-NotePanel 'IN-GAME MENU (F1)' 'The same lines, labels and values as the F1 menu in the game, in the same order. The game and this window show the same 20 settings: PLAY writes them to the game''s menu file, and what you change in the F1 menu during the game shows here the next time this window opens (or when it gets focus again). Rows marked "LIVE" also change at once in the game.'))
+    foreach ($mr in $Model.menu.rows) { $fl.Controls.Add((New-MenuRow $mr)) }
+    $bk = New-Object RoundBtn; $bk.Text = 'KEY BINDINGS (MOUSE AND KEYBOARD)'; $bk.BackColor = $cAccent; $bk.ForeColor = [System.Drawing.Color]::White; $bk.Font = $fBold
+    $bk.add_Click({ Show-BindingsDialog })
+    $ck = New-ToolCard $bk 'The keys and mouse buttons of the stand-in pad (WASD, mouse as the right stick...), the same list as KEY BINDINGS in the game''s F1 menu. Click Change on a line, then press the key or click the mouse button to use. Saved to input.ini at once.' (New-Label 'Edits input.ini (the game reads it when it opens).' $fSmall $cGrey)
+    $bk.Width = 340
+    $fl.Controls.Add($ck)
+    $br = New-Object RoundBtn; $br.Text = 'RESET IN-GAME OVERRIDES (0 SAVED)'; $br.BackColor = $cCard; $br.ForeColor = $cText; $br.Font = $fBold; $br.Border = $cLine
+    $br.add_Click({ Invoke-ResetInGame })
+    $script:BtnReset = $br
+    $cr = New-ToolCard $br 'Moves the game''s menu file (menu-settings.txt) aside as menu-settings.<seconds>.bak (nothing is deleted) and puts the rows that came from the game''s menu back to what this window had saved. PLAY writes a new menu file from the window values.' (New-Label 'Same line as in the game''s F1 menu.' $fSmall $cGrey)
+    $br.Width = 340
+    $fl.Controls.Add($cr)
+    Update-MenuMarks
+}
+
+# ----- KEY BINDINGS dialog (input.ini, the same names and list as the game's F1 menu)
+function Get-KeyName([System.Windows.Forms.Keys]$k) {
+    $kc = $k -band [System.Windows.Forms.Keys]::KeyCode
+    $s = $kc.ToString()
+    if ($s -match '^[A-Z]$') { return $s }
+    if ($s -match '^D([0-9])$') { return $Matches[1] }
+    switch ($s) {
+        'Back' { return 'Backspace' } 'Tab' { return 'Tab' } 'Return' { return 'Enter' } 'ShiftKey' { return 'Shift' } 'ControlKey' { return 'Ctrl' } 'Menu' { return 'Alt' }
+        'LShiftKey' { return 'LShift' } 'RShiftKey' { return 'RShift' } 'LControlKey' { return 'LCtrl' } 'RControlKey' { return 'RCtrl' } 'LMenu' { return 'LAlt' } 'RMenu' { return 'RAlt' }
+        'Capital' { return 'Caps' } 'Space' { return 'Space' } 'Prior' { return 'PageUp' } 'Next' { return 'PageDown' } 'End' { return 'End' } 'Home' { return 'Home' }
+        'Left' { return 'Left' } 'Up' { return 'Up' } 'Right' { return 'Right' } 'Down' { return 'Down' } 'Insert' { return 'Insert' } 'Delete' { return 'Delete' }
+    }
+    if ($s -match '^F([2-9]|1[0-2])$') { return $s }
+    return $null
+}
+function Read-IniValue([string[]]$lines, [string]$name) {
+    $v = ''
+    foreach ($l in $lines) {
+        $t = ($l -split '[#;]')[0]
+        $i = $t.IndexOf('=')
+        if ($i -gt 0 -and $t.Substring(0, $i).Trim() -ieq $name) { $v = $t.Substring($i + 1).Trim() }
+    }
+    return $v
+}
+function Set-IniValue([string]$name, [string]$value) {
+    $dir = Split-Path -Parent $InputIni
+    if (-not (Test-Path -LiteralPath $dir)) { [void](New-Item -ItemType Directory -Force -Path $dir) }
+    $lines = @()
+    if (Test-Path -LiteralPath $InputIni) { $lines = [System.IO.File]::ReadAllLines($InputIni) }
+    else { $def = Join-Path $ConfigDir 'input.default.ini'; if (Test-Path -LiteralPath $def) { $lines = [System.IO.File]::ReadAllLines($def) } }
+    $out = New-Object System.Collections.ArrayList; $done = $false
+    foreach ($l in $lines) {
+        $t = ($l -split '[#;]')[0]; $i = $t.IndexOf('=')
+        if ($i -gt 0 -and $t.Substring(0, $i).Trim() -ieq $name) { if (-not $done) { [void]$out.Add("$name = $value"); $done = $true }; continue }
+        [void]$out.Add($l)
+    }
+    if (-not $done) { [void]$out.Add("$name = $value") }
+    [System.IO.File]::WriteAllText($InputIni, (($out -join "`r`n") + "`r`n"), (New-Object System.Text.UTF8Encoding($false)))
+}
+function Show-BindingsDialog {
+    $script:InDialog = $true
+    $d = New-Object System.Windows.Forms.Form
+    $d.Text = 'KEY BINDINGS (MOUSE AND KEYBOARD)'; $d.StartPosition = 'CenterParent'; $d.FormBorderStyle = 'FixedDialog'
+    $d.MaximizeBox = $false; $d.MinimizeBox = $false; $d.ShowInTaskbar = $false; $d.KeyPreview = $true
+    $d.AutoScaleDimensions = New-Object System.Drawing.SizeF(96, 96); $d.AutoScaleMode = 'Dpi'
+    $d.ClientSize = New-Object System.Drawing.Size(640, 640); $d.BackColor = $cBg; $d.ForeColor = $cText; $d.Font = $fUi
+    $t = New-Label 'KEY BINDINGS (MOUSE AND KEYBOARD)' $fBig $cText; $t.Location = New-Object System.Drawing.Point(18, 10); $d.Controls.Add($t)
+    $sub = New-Label 'The keys of the stand-in pad, as in the F1 menu of the game. Press Change on a line, then the key or mouse button to use (Esc cancels). Saved to input.ini at once.' $fSmall $cGrey
+    $sub.MaximumSize = New-Object System.Drawing.Size(600, 0); $sub.Location = New-Object System.Drawing.Point(20, 42); $d.Controls.Add($sub)
+    $lines = @(); if (Test-Path -LiteralPath $InputIni) { $lines = [System.IO.File]::ReadAllLines($InputIni) }
+    $pn = New-Object System.Windows.Forms.Panel
+    $pn.AutoScroll = $true; $pn.Location = New-Object System.Drawing.Point(14, 84); $pn.Size = New-Object System.Drawing.Size(612, 474); $pn.BackColor = $cPanel
+    $d.Controls.Add($pn)
+    $st = @{ waiting = $null }
+    $status = New-Label '' $fBold $cAmber; $status.Location = New-Object System.Drawing.Point(18, 566); $status.MaximumSize = New-Object System.Drawing.Size(600, 0); $d.Controls.Add($status)
+    $banner = New-Object System.Windows.Forms.Label
+    $banner.Text = 'PRESS A KEY, OR CLICK HERE WITH THE MOUSE BUTTON TO USE (ESC CANCELS)'; $banner.TextAlign = 'MiddleCenter'; $banner.Font = $fBold
+    $banner.BackColor = $cAccent; $banner.ForeColor = [System.Drawing.Color]::White; $banner.Size = New-Object System.Drawing.Size(612, 44); $banner.Location = New-Object System.Drawing.Point(14, 40); $banner.Visible = $false
+    $d.Controls.Add($banner); $banner.BringToFront()
+    $y = 6
+    foreach ($bd in $Model.menu.bindings) {
+        $name = $bd.name; $shown = (Read-IniValue $lines $name).ToUpperInvariant(); if ($shown -eq '') { $shown = $bd.def }
+        $l = New-Label $bd.label $fUi $cText; $l.Location = New-Object System.Drawing.Point(12, ($y + 6)); $pn.Controls.Add($l)
+        if ($name -eq 'MouseSensitivity') {
+            $nu = New-Object System.Windows.Forms.NumericUpDown
+            $nu.DecimalPlaces = 1; $nu.Minimum = [decimal]0.1; $nu.Maximum = [decimal]5.0; $nu.Increment = [decimal]0.1; $nu.Width = 80
+            $nu.BackColor = $cCard; $nu.ForeColor = $cText; $nu.Location = New-Object System.Drawing.Point(300, ($y + 3))
+            $sv = 1.0; [void][double]::TryParse($shown, [System.Globalization.NumberStyles]::Float, $Inv, [ref]$sv)
+            if ($sv -lt 0.1) { $sv = 0.1 }; if ($sv -gt 5.0) { $sv = 5.0 }
+            $nu.Value = [decimal]$sv
+            $nu.add_ValueChanged(({
+                try { $val = Fmt ([double]$nu.Value) 1; Set-IniValue 'MouseSensitivity' $val; Set-MouseSens ([double]$nu.Value); $status.ForeColor = $cGreen; $status.Text = 'MOUSE SENSITIVITY: ' + $val + ' (saved)' }
+                catch { $status.ForeColor = $cAmber; $status.Text = 'COULD NOT SAVE INPUT.INI' }
+            }.GetNewClosure()))
+            $pn.Controls.Add($nu)
+        }
+        else {
+            $kl = New-Label $shown $fBold $cTag; $kl.Location = New-Object System.Drawing.Point(300, ($y + 6)); $pn.Controls.Add($kl)
+            $bt = New-Object RoundBtn; $bt.Text = 'Change'; $bt.Size = New-Object System.Drawing.Size(90, 28); $bt.Location = New-Object System.Drawing.Point(490, ($y + 2))
+            $bt.BackColor = $cCard; $bt.ForeColor = $cText; $bt.Border = $cLine; $bt.Font = $fSmallB
+            $nm = $name; $lb = $bd.label
+            $bt.add_Click(({ $st.waiting = @{ name = $nm; label = $lb; ctl = $kl }; $banner.Visible = $true; $status.Text = 'PRESS A KEY OR MOUSE BUTTON: ' + $lb; $status.ForeColor = $cAmber; $d.Focus() }.GetNewClosure()))
+            $pn.Controls.Add($bt)
+        }
+        $y += 34
+    }
+    $apply = ({
+        param([string]$keyName)
+        $w = $st.waiting; if (-not $w) { return }
+        $st.waiting = $null; $banner.Visible = $false
+        try { Set-IniValue $w.name $keyName; $w.ctl.Text = $keyName.ToUpperInvariant(); $status.ForeColor = $cGreen; $status.Text = $w.label + ': ' + $keyName.ToUpperInvariant() + ' (saved to input.ini)' }
+        catch { $status.ForeColor = $cAmber; $status.Text = 'COULD NOT SAVE INPUT.INI' }
+    }.GetNewClosure())
+    $d.add_KeyDown(({
+        param($s, $e)
+        if (-not $st.waiting) { return }
+        $e.Handled = $true; $e.SuppressKeyPress = $true
+        if ($e.KeyCode -eq 'Escape') { $st.waiting = $null; $banner.Visible = $false; $status.Text = ''; return }
+        $n = Get-KeyName $e.KeyData
+        if (-not $n) { $status.ForeColor = $cAmber; $status.Text = 'THAT KEY HAS NO NAME IN INPUT.INI: TRY ANOTHER'; return }
+        & $apply $n
+    }.GetNewClosure()))
+    $banner.add_MouseDown(({
+        param($s, $e)
+        $n = switch ($e.Button.ToString()) { 'Left' { 'LMB' } 'Right' { 'RMB' } 'Middle' { 'MMB' } 'XButton1' { 'Mouse4' } 'XButton2' { 'Mouse5' } default { $null } }
+        if ($n) { & $apply $n }
+    }.GetNewClosure()))
+    $ok = New-Object System.Windows.Forms.Button
+    $ok.Text = 'Close'; $ok.Size = New-Object System.Drawing.Size(110, 36); $ok.Location = New-Object System.Drawing.Point(516, 596)
+    Style-Button $ok $cGreen ([System.Drawing.Color]::White); $ok.DialogResult = 'OK'; $d.Controls.Add($ok)
+    if ($env:FREAK_UI_BINDINGS) {   # dev hook: screenshot, no blocking window (a key name as the value assigns that key to MOVE FORWARD first)
+        $d.Show($form); [System.Windows.Forms.Application]::DoEvents(); Start-Sleep -Milliseconds 300; [System.Windows.Forms.Application]::DoEvents()
+        if ($env:FREAK_UI_BINDINGS -ne '1') { $st.waiting = @{ name = 'LeftUp'; label = 'MOVE FORWARD'; ctl = (New-Label '' $fUi $cText) }; & $apply $env:FREAK_UI_BINDINGS }
+        $bmp = New-Object System.Drawing.Bitmap($d.Width, $d.Height)
+        $d.DrawToBitmap($bmp, (New-Object System.Drawing.Rectangle(0, 0, $d.Width, $d.Height)))
+        if ($env:FREAK_UI_SHOT) { $bmp.Save((Join-Path $env:FREAK_UI_SHOT 'bindings-dialog.png'), [System.Drawing.Imaging.ImageFormat]::Png) }
+        $bmp.Dispose(); $d.Hide(); $d.Dispose(); $script:InDialog = $false; return
+    }
+    [void]$d.ShowDialog($form)
+    $d.Dispose()
+    $script:InDialog = $false
 }
 
 # ----- mouse dialog (every control maps to a key the emulator really reads: crates\victory-hle\src\modules\gameinput.rs)
@@ -1475,40 +2327,66 @@ function Invoke-DetectPc {
     if ($env:FREAK_UI_DETECT_LOG) { Write-DetectLog $text }
 }
 
-# ----- header
-$header = New-Glass 120
-$header.Dock = 'Top'; $header.Height = 112
-$ttl = New-Label 'Freakshow' $fTitle $cText; $ttl.Location = New-Object System.Drawing.Point(18, 6); $header.Controls.Add($ttl)
-$sub = New-Label 'GTA VI launcher - pick a preset, tweak a group if you want, then press PLAY.   Lower / Off = more FPS - Higher = nicer image' $fSmall $cGrey; $sub.Location = New-Object System.Drawing.Point(22, 42); $header.Controls.Add($sub)
-$px = 20
-$presetTips = @()
-foreach ($p in $Model.presets) {
-    $b = New-Object System.Windows.Forms.Button
-    $b.Text = $p.label; $b.Size = New-Object System.Drawing.Size(140, 38); $b.Location = New-Object System.Drawing.Point($px, 64)
-    Style-Button $b $cCard $cText; $b.Font = $fBold
-    $presetTips += ($p.label + ': ' + $p.help)
-    $presetId = $p.id
-    $b.add_Click(({
-        Apply-Preset $Model $presetId
-        $script:GroupSel = @{}
-        Push-All
-        Refresh-PresetUi
-    }.GetNewClosure()))
-    $header.Controls.Add($b); $presetButtons[$p.id] = $b; $px += 150
+# ----- readiness: the two things Play-Freak.cmd needs (runtime binary + the game next to the freakshow folder)
+function Get-ReadyProblems {
+    $p = @()
+    $exe = Join-Path (Join-Path $Root 'bin') 'freak-play.exe'
+    if (-not (Test-Path -LiteralPath $exe -PathType Leaf)) { $p += 'bin\freak-play.exe is missing (build it with tools\Build-Native.cmd).' }
+    $gameDir = Split-Path -Parent $Root
+    if (-not $gameDir -or -not (Test-Path -LiteralPath (Join-Path $gameDir 'game_scarlett_master.exe') -PathType Leaf)) { $p += 'The game was not found: game_scarlett_master.exe must be in the folder that contains the freakshow folder.' }
+    return $p
 }
-$presetInfo = New-Info (($presetTips -join "`r`n`r`n") + "`r`n`r`nA preset sets every basic option that has a preset value; groups and options can be changed afterwards (the label then shows Custom).")
-$presetInfo.Location = New-Object System.Drawing.Point(($px + 2), 74); $header.Controls.Add($presetInfo)
-$lblMode.Location = New-Object System.Drawing.Point(($px + 26), 72); $header.Controls.Add($lblMode)
 
+# ----- top bar: FREAKSHOW + tabs
 $script:DetectBusy = $false
-$btnDetect = New-Object System.Windows.Forms.Button
-$btnDetect.Text = 'Detect my PC'; $btnDetect.Size = New-Object System.Drawing.Size(130, 38); $btnDetect.Anchor = 'Top,Right'
-Style-Button $btnDetect (C '#34507f') ([System.Drawing.Color]::White); $btnDetect.Font = $fBold
+$navBar = New-Object FreakPanel
+$navBar.Dock = 'Top'; $navBar.Height = 58; $navBar.GradA0 = 228; $navBar.GradA1 = 150; $navBar.GradA2 = 0; $navBar.GradPos = 0.62
+$lblBrand = New-Label 'FREAKSHOW' $fBrand ([System.Drawing.Color]::White)
+$lblBrand.Location = New-Object System.Drawing.Point(22, 13); $navBar.Controls.Add($lblBrand)
+$lblRight = New-Label 'GTA VI launcher' $fSmall (C '#d9d2e4'); $lblRight.Anchor = 'Top,Right'
+$navBar.Controls.Add($lblRight)
+$placeNav = {
+    $lblRight.Location = New-Object System.Drawing.Point(($navBar.ClientSize.Width - $lblRight.Width - 20), 22)
+    $lastR = 0; foreach ($t in $script:TabButtons) { if ($t.Right -gt $lastR) { $lastR = $t.Right } }
+    $lblRight.Visible = ($lblRight.Left -gt ($lastR + 12))
+}
+$navBar.add_Resize($placeNav)
+
+$tabHost = New-Glass 0
+$tabHost.Dock = 'Fill'
+$form.Controls.Add($tabHost); $form.Controls.Add($navBar)
+$tabHost.BringToFront()
+$script:TabPages = New-Object System.Collections.ArrayList
+$script:TabButtons = New-Object System.Collections.ArrayList
+$script:TabIds = New-Object System.Collections.ArrayList
+$script:TabBuilt = @{}
+$script:Play = @{}
+$presetButtons = @{}
+$navIds = @($Model.nav | ForEach-Object { $_.id })
+function Get-GroupNav($g) { if ($navIds -contains $g.nav -and $g.nav -ne 'play') { return $g.nav } else { return 'performance' } }
+function Get-OptNav($o) {
+    if ($o.nav -ne '' -and $navIds -contains $o.nav) { return $o.nav }
+    $g = $script:GroupById[$o.group]
+    if ($g) { return (Get-GroupNav $g) }
+    return 'performance'
+}
+
+function Select-Tab([int]$i) {
+    for ($k = 0; $k -lt $script:TabPages.Count; $k++) {
+        $script:TabPages[$k].Visible = ($k -eq $i)
+        $script:TabButtons[$k].Active = ($k -eq $i); $script:TabButtons[$k].Invalidate()
+    }
+    Ensure-Tab $i
+    if ($script:TabIds[$i] -eq 'play') { Layout-Play $true }
+}
+function Select-TabById([string]$id) { $i = $script:TabIds.IndexOf($id); if ($i -ge 0) { Select-Tab $i } }
+
+# ----- detect + map buttons (placed on the TOOLS tab; created now so the dev hooks and the icon timer always have them)
+$btnDetect = New-Object RoundBtn
+$btnDetect.Text = 'Detect my PC'; $btnDetect.BackColor = $cAccent; $btnDetect.ForeColor = [System.Drawing.Color]::White; $btnDetect.Font = $fBold
 $detTip = 'Reads your CPU, GPU, VRAM, RAM and game disk (read-only: it only reads system information, changes nothing and sends nothing). Then it shows the recommended preset and settings and asks Apply / Cancel. Xbox/PC buttons, console, mouse aiming and Skip frames are never changed.'
 if (Test-Path -LiteralPath (Get-DetectorPath) -PathType Leaf) { $btnDetect.add_Click({ Invoke-DetectPc }) }
 else { $btnDetect.Enabled = $false; $detTip = 'Not available: tools\Detect-Hardware.ps1 was not found, so this button is disabled. ' + $detTip }
-$header.Controls.Add($btnDetect)
-$detInfo = New-Info $detTip; $header.Controls.Add($detInfo)
 
 # Interactive map: opens a fixed URL in the default browser (sends nothing of yours); the icon comes from assets\map-icon.png
 $MapUrl = 'https://www.gtabase.com/pt/gta-6/mapa/'
@@ -1545,14 +2423,11 @@ function Update-MapIcon {
     $img = $null
     if ($stamp -ne 'builtin') { try { $img = New-ScaledIcon $script:MapIconPath } catch { return } }   # file half written: try again later
     if (-not $img) { $img = New-MapPinIcon }
-    $old = $btnMap.Image; $btnMap.Image = $img; if ($old) { $old.Dispose() }
+    $old = $btnMap.Icon; $btnMap.Icon = $img; $btnMap.Invalidate(); if ($old) { $old.Dispose() }
     $script:MapIconStamp = $stamp
 }
-$btnMap = New-Object System.Windows.Forms.Button
-$btnMap.Text = 'Interactive map'; $btnMap.Size = New-Object System.Drawing.Size(170, 36); $btnMap.Anchor = 'Top,Right'
-Style-Button $btnMap $cCard $cText; $btnMap.Font = $fBold
-$btnMap.ImageAlign = 'MiddleLeft'; $btnMap.TextAlign = 'MiddleCenter'; $btnMap.TextImageRelation = 'ImageBeforeText'
-$btnMap.Padding = New-Object System.Windows.Forms.Padding(8, 0, 6, 0)
+$btnMap = New-Object RoundBtn
+$btnMap.Text = 'Interactive map'; $btnMap.BackColor = $cCard; $btnMap.ForeColor = $cText; $btnMap.Font = $fBold; $btnMap.Border = $cLine
 $btnMap.add_Click({
     if ($env:FREAK_UI_NOOPEN) { Write-DetectLog ('map=noopen ' + $MapUrl); return }
     try {
@@ -1560,104 +2435,230 @@ $btnMap.add_Click({
         [void][System.Diagnostics.Process]::Start($psi)
     } catch { [void][System.Windows.Forms.MessageBox]::Show("Could not open the browser:`r`n" + $_.Exception.Message, $AppTitle, 'OK', 'Warning') }
 })
-$header.Controls.Add($btnMap)
-$mapInfo = New-Info 'Opens the GTA VI interactive map in your web browser (gtabase.com). Needs internet.'; $header.Controls.Add($mapInfo)
 Update-MapIcon
 $script:mapTimer = New-Object System.Windows.Forms.Timer; $script:mapTimer.Interval = 2000
 $script:mapTimer.add_Tick({ try { Update-MapIcon } catch { } })
 $script:mapTimer.Start()
 
-$placeHeader = {
-    $W = $header.ClientSize.Width
-    $btnDetect.Location = New-Object System.Drawing.Point(($W - $btnDetect.Width - 18), 64)
-    $detInfo.Location = New-Object System.Drawing.Point(($btnDetect.Left - 24), 74)
-    $btnMap.Location = New-Object System.Drawing.Point(($W - $btnMap.Width - 18), 8)
-    $mapInfo.Location = New-Object System.Drawing.Point(($btnMap.Left - 24), 17)
-}
-$header.add_Resize($placeHeader)
-& $placeHeader
-
-# ----- footer
-$footer = New-Glass 165
-$footer.Dock = 'Bottom'; $footer.Height = 92
-$chkNo = New-Object System.Windows.Forms.CheckBox
-$chkNo.Text = "Don't show this screen again (I have the game running well)"; $chkNo.AutoSize = $true
-$chkNo.Location = New-Object System.Drawing.Point(18, 10); $chkNo.Font = $fBold
-$chkNo.BackColor = [System.Drawing.Color]::Transparent; $chkNo.Checked = ($script:ShowOnStart -eq '0'); $footer.Controls.Add($chkNo)
-$infoNo = New-Info 'When ticked, the game starts straight away next time (a 3-second countdown lets you press C to open this screen). You can always reopen the settings by pressing C during the countdown or running Freak-Settings.cmd.'
-$infoNo.Location = New-Object System.Drawing.Point((18 + $chkNo.PreferredSize.Width + 8), 12); $footer.Controls.Add($infoNo)
-$btnPlay = New-Object System.Windows.Forms.Button
-$btnPlay.Text = 'PLAY'; $btnPlay.Size = New-Object System.Drawing.Size(200, 56); $btnPlay.Anchor = 'Top,Right'
-Style-Button $btnPlay $cGreen ([System.Drawing.Color]::White); $btnPlay.Font = $fBig
-$btnCancel = New-Object System.Windows.Forms.Button
-$btnCancel.Text = 'Cancel'; $btnCancel.Size = New-Object System.Drawing.Size(110, 36); $btnCancel.Anchor = 'Top,Right'
-Style-Button $btnCancel $cCard $cText
-$footer.Controls.Add($btnPlay); $footer.Controls.Add($btnCancel)
-
-$placeButtons = {
-    $btnPlay.Anchor = 'Top,Right'; $btnCancel.Anchor = 'Top,Right'
-    $btnPlay.Location = New-Object System.Drawing.Point(($footer.ClientSize.Width - $btnPlay.Width - 24), 18)
-    $btnCancel.Location = New-Object System.Drawing.Point(($btnPlay.Left - $btnCancel.Width - 14), 28)
-}
-$footer.add_Resize($placeButtons)
-& $placeButtons
-$btnCancel.add_Click({ $script:ExitCode = 2; $form.Close() })
-$btnPlay.add_Click({
-    try {
-        if ($chkNo.Checked) { $script:ShowOnStart = '0' } else { $script:ShowOnStart = '1' }
-        Save-State $Model
-        Save-Env $Model
-        try { Save-InputIni } catch { [void][System.Windows.Forms.MessageBox]::Show("Could not save the mouse settings (input.ini):`r`n" + $_.Exception.Message, $AppTitle, 'OK', 'Warning') }
-        $script:ExitCode = 0
-        $form.Close()
-    } catch {
-        [void][System.Windows.Forms.MessageBox]::Show("Could not save the settings:`r`n" + $_.Exception.Message, $AppTitle, 'OK', 'Error')
+# ----- PLAY tab: preset strip, summary chips, PLAY / CANCEL + status, Xbox/PC + Hide console + "don't show again"
+$script:Chips = @()
+function Update-Chips {
+    if (-not $script:Chips -or $script:Chips.Count -eq 0) { return }
+    $byId = @{}; foreach ($o in $Model.options) { $byId[$o.id] = $o }
+    foreach ($ch in $script:Chips) {
+        $def = $ch.def; $pill = $ch.ctl
+        $o = $byId[$def.option]
+        $v = [string]$script:Vals[$def.option]
+        if ($def.hide -contains $v) { $pill.Visible = $false; continue }
+        $lab = $v
+        if ($def.labels.ContainsKey($v)) { $lab = $def.labels[$v] }
+        else { foreach ($x in $o.values) { if ($x.value -eq $v) { $lab = $x.label } } }
+        if ($v -eq '' -and -not $def.labels.ContainsKey($v)) { $lab = 'DEFAULT' }
+        $txt = $def.text.Replace('{value}', $v).Replace('{label}', $lab).ToUpperInvariant()
+        if ($pill.Text -ne $txt) { $pill.Text = $txt; $pill.FitWidth() }
+        $pill.Visible = $true
     }
-})
-
-# ----- tabs: Main (groups) + All options (every option, search)
-$tabStrip = New-Glass 135
-$tabStrip.Dock = 'Top'; $tabStrip.Height = 42
-$tabHost = New-Glass 0
-$tabHost.Dock = 'Fill'
-$form.Controls.Add($tabHost); $form.Controls.Add($tabStrip); $form.Controls.Add($header); $form.Controls.Add($footer)
-$tabHost.BringToFront()
-$script:TabPages = New-Object System.Collections.ArrayList
-$script:TabButtons = New-Object System.Collections.ArrayList
-$script:TabIds = New-Object System.Collections.ArrayList
-$script:TabBuilt = @{}
-function Select-Tab([int]$i) {
-    for ($k = 0; $k -lt $script:TabPages.Count; $k++) {
-        $script:TabPages[$k].Visible = ($k -eq $i)
-        $b = $script:TabButtons[$k]
-        if ($k -eq $i) { $b.BackColor = $cAccent; $b.ForeColor = [System.Drawing.Color]::White } else { $b.BackColor = $cCard; $b.ForeColor = $cText }
-    }
-    Ensure-Tab $i
+    if ($script:Play.dock) { Layout-Play $true }
 }
+function Layout-Play([bool]$force) {
+    $d = $script:Play
+    if (-not $d.dock) { return }
+    $dock = $d.dock
+    $W = $d.page.ClientSize.Width; $PH = $d.page.ClientSize.Height
+    if ($W -lt 200) { return }
+    if (-not $force -and $d.lastW -eq $W -and $d.lastH -eq $PH) { return }
+    $d.lastW = $W; $d.lastH = $PH
+    if ($dock.Width -ne $W) { $dock.Width = $W }
+    $padX = 26; $rightW = 316
+    $leftW = $W - $rightW - ($padX * 3)
+    if ($leftW -lt 380) { $leftW = 380 }
+    $rx = $W - $padX - $rightW
+    $y0 = 38
+    $d.lblPreset.Location = New-Object System.Drawing.Point($padX, $y0)
+    $y = $y0 + $d.lblPreset.Height + 4
+    # six buttons (VERY LOW, LOW, MEDIUM, HIGH, VERY HIGH, CUSTOM): each as wide as its text needs; a second row when they do not fit
+    $maxRow = $leftW - 30
+    $x = $padX; $ry0 = $y; $lastB = $null
+    foreach ($b in $d.presetOrder) {
+        $bw = [System.Windows.Forms.TextRenderer]::MeasureText($b.Text, $b.Font).Width + 22
+        if ($bw -lt 64) { $bw = 64 }
+        if (($x + $bw) -gt ($padX + $maxRow) -and $x -gt $padX) { $x = $padX; $y += 40 }
+        $b.Size = New-Object System.Drawing.Size($bw, 36); $b.Location = New-Object System.Drawing.Point($x, $y); $x += $bw + 4; $lastB = $b
+    }
+    $d.presetInfo.Location = New-Object System.Drawing.Point(($x + 4), ($y + 9))
+    $y += 36 + 10
+    $cx = $padX; $cy = $y
+    foreach ($ch in $script:Chips) {
+        $p = $ch.ctl
+        if (-not $p.Visible) { continue }
+        if (($cx + $p.Width) -gt ($padX + $leftW) -and $cx -gt $padX) { $cx = $padX; $cy += 32 }
+        $p.Location = New-Object System.Drawing.Point($cx, $cy); $cx += $p.Width + 6
+    }
+    $y = $cy + 26 + 14
+    $d.btnPlay.Size = New-Object System.Drawing.Size(190, 52); $d.btnPlay.Location = New-Object System.Drawing.Point($padX, $y)
+    $d.btnCancel.Size = New-Object System.Drawing.Size(104, 40); $d.btnCancel.Location = New-Object System.Drawing.Point(($padX + 200), ($y + 6))
+    $d.lblStatus.Location = New-Object System.Drawing.Point(($padX + 316), ($y + 26 - [int]($d.lblStatus.Height / 2)))
+    $y += 52 + 8
+    $d.lblSentence.MaximumSize = New-Object System.Drawing.Size($leftW, 0)
+    $d.lblSentence.Location = New-Object System.Drawing.Point($padX, $y)
+    $sh = $d.lblSentence.GetPreferredSize((New-Object System.Drawing.Size($leftW, 0))).Height
+    $y += $sh + 14
+    # right column
+    $ry = $y0
+    $pb = $d.prompts
+    $pb.title.Location = New-Object System.Drawing.Point($rx, $ry)
+    $pb.info.Location = New-Object System.Drawing.Point(($pb.title.Right + 6), ($ry - 2))
+    $ry += $pb.title.Height + 6
+    $cw = [int](($rightW - 8) / 2)
+    $pb.cx.Location = New-Object System.Drawing.Point($rx, $ry); $pb.cp.Location = New-Object System.Drawing.Point(($rx + $cw + 8), $ry)
+    $ry += $pb.cx.Height + 8
+    if ($pb.chk) {
+        $pb.chk.Location = New-Object System.Drawing.Point($rx, $ry)
+        $pb.chkInfo.Location = New-Object System.Drawing.Point(($pb.chk.Left + $pb.chk.PreferredSize.Width + 6), ($ry + 3))
+        $ry += 26
+    }
+    $d.chkNo.Location = New-Object System.Drawing.Point($rx, $ry)
+    $d.infoNo.Location = New-Object System.Drawing.Point(($d.chkNo.Left + $d.chkNo.PreferredSize.Width + 6), ($ry + 3))
+    $ry += 26 + 8
+    if ($d.lblOv) {
+        $d.lblOv.MaximumSize = New-Object System.Drawing.Size(($rightW - 28), 0)
+        $d.lblOv.Location = New-Object System.Drawing.Point($rx, $ry)
+        $d.infoOv.Location = New-Object System.Drawing.Point(($rx + $rightW - 22), $ry)
+        $ry += $d.lblOv.GetPreferredSize((New-Object System.Drawing.Size(($rightW - 28), 0))).Height + 4
+        if ($d.btnClearOv.Visible) {
+            $d.btnClearOv.Size = New-Object System.Drawing.Size($rightW, 30); $d.btnClearOv.Location = New-Object System.Drawing.Point($rx, $ry)
+            $ry += 30 + 4
+        }
+    }
+    $ry += 8
+    $h = [math]::Max($y, $ry)
+    $dock.SetBounds(0, ($PH - $h), $W, $h)
+}
+function Update-Ready {
+    $d = $script:Play
+    if (-not $d.dock) { return }
+    $pr = Get-ReadyProblems
+    if ($pr.Count -eq 0) {
+        $d.lblStatus.Text = 'Ready'; $d.lblStatus.ForeColor = [System.Drawing.Color]::White
+        $d.lblSentence.Text = 'Everything Freakshow needs is in place.'; $d.lblSentence.ForeColor = (C '#e6e0ee')
+    } else {
+        $d.lblStatus.Text = 'Not ready'; $d.lblStatus.ForeColor = $cRed
+        $d.lblSentence.Text = ($pr -join ' '); $d.lblSentence.ForeColor = $cRed
+    }
+}
+function Build-PlayPage($pg) {
+    $d = $script:Play
+    $dock = New-Object FreakPanel
+    $dock.Dock = 'None'; $dock.Height = 250; $dock.Anchor = 'Top,Left'
+    $d.page = $pg
+    $dock.GradA0 = 0; $dock.GradA1 = 150; $dock.GradA2 = 232; $dock.GradPos = 0.2
+    $pg.Controls.Add($dock)
+    $d.dock = $dock
+    $d.lblPreset = New-Label 'PRESET' $fCap (C '#e6e0ee'); $dock.Controls.Add($d.lblPreset)
+    $d.presetOrder = @()
+    $tipsTxt = @()
+    foreach ($p in $Model.presets) {
+        $b = New-Object RoundBtn
+        $b.Text = $p.short; $b.Font = $fBold; $b.Radius = 7
+        $presetId = $p.id
+        $b.add_Click(({
+            Apply-Preset $Model $presetId
+            $script:GroupSel = @{}
+            Push-All
+            Refresh-PresetUi
+            Update-MenuOverrides
+        }.GetNewClosure()))
+        $dock.Controls.Add($b); $presetButtons[$p.id] = $b; $d.presetOrder += $b
+        $tipsTxt += ($p.short + ' = ' + $p.label + ': ' + $p.help)
+    }
+    $bc = New-Object RoundBtn
+    $bc.Text = 'CUSTOM'; $bc.Font = $fBold; $bc.Radius = 7
+    $bc.add_Click({ Select-TabById 'graphics' })
+    $dock.Controls.Add($bc); $presetButtons['custom'] = $bc; $d.presetOrder += $bc
+    $d.presetInfo = New-Info (($tipsTxt -join "`r`n`r`n") + "`r`n`r`nCUSTOM = your own mix: it lights up when the settings no longer match a preset (click it to open GRAPHICS). A preset sets every basic option that has a preset value; groups and options can be changed afterwards.")
+    $dock.Controls.Add($d.presetInfo)
+    # summary chips (data driven: options.json summary_chips)
+    $byId = @{}; foreach ($o in $Model.options) { $byId[$o.id] = $o }
+    foreach ($def in $Model.chips) {
+        if (-not $byId.ContainsKey($def.option)) { continue }
+        $pill = New-Object Pill
+        if ($def.tip -ne '') { $tips.SetToolTip($pill, $def.tip) }
+        $dock.Controls.Add($pill)
+        $script:Chips += , @{ def = $def; ctl = $pill }
+    }
+    # PLAY / CANCEL
+    $btnPlay = New-Object RoundBtn
+    $btnPlay.Text = 'PLAY'; $btnPlay.Gradient = $true; $btnPlay.Radius = 9; $btnPlay.ForeColor = (C '#1c0a14'); $btnPlay.Font = $fPlay
+    $btnCancel = New-Object RoundBtn
+    $btnCancel.Text = 'CANCEL'; $btnCancel.BackColor = [System.Drawing.Color]::FromArgb(200, 24, 18, 34); $btnCancel.ForeColor = $cText; $btnCancel.Font = $fBold; $btnCancel.Border = (C '#7a6c8a')
+    $d.lblStatus = New-Label 'Ready' $fStatus ([System.Drawing.Color]::White)
+    $d.lblSentence = New-Label '' $fSmall (C '#e6e0ee')
+    $dock.Controls.Add($btnPlay); $dock.Controls.Add($btnCancel); $dock.Controls.Add($d.lblStatus); $dock.Controls.Add($d.lblSentence)
+    $d.btnPlay = $btnPlay; $d.btnCancel = $btnCancel
+    Set-Variable -Name btnPlay -Value $btnPlay -Scope Script
+    Set-Variable -Name btnCancel -Value $btnCancel -Scope Script
+    # right column: Xbox / PC + Hide console + don't show again
+    $d.prompts = New-PromptsBlock $dock 154 92
+    $chkNo = New-Object System.Windows.Forms.CheckBox
+    $chkNo.Text = "Don't show this screen again"; $chkNo.AutoSize = $true; $chkNo.Font = $fBold; $chkNo.ForeColor = $cText
+    $chkNo.BackColor = [System.Drawing.Color]::Transparent; $chkNo.Checked = ($script:ShowOnStart -eq '0')
+    $dock.Controls.Add($chkNo)
+    $infoNo = New-Info 'When ticked, the game starts straight away next time (a 3-second countdown lets you press C to open this screen). You can always reopen the settings by pressing C during the countdown or running Freak-Settings.cmd. Tick it once the game runs well for you.'
+    $dock.Controls.Add($infoNo)
+    $d.chkNo = $chkNo; $d.infoNo = $infoNo
+    # In-game menu overrides: what the F1 menu in the game saved wins over this screen (see launcher\CONTRACT.md). PLAY keeps them; the button archives the file.
+    $d.lblOv = New-Label '' $fSmall (C '#e6e0ee'); $dock.Controls.Add($d.lblOv)
+    $d.infoOv = New-Info "The game's F1 menu and this window are two views of the same 20 settings. The game saves its choices in menu-settings.txt (in %LOCALAPPDATA%\VIctory) and applies that file OVER launcher-env.cmd at every start. This window reads the file when it opens (and when it gets focus again) and shows the values the game will use; rows taken from the game's menu are marked 'from in-game menu'. When you press PLAY, all 20 settings are written to the file (the old file is kept as menu-settings.<seconds>.bak), so the F1 menu shows exactly what this window shows. 'Use window values' puts the marked rows back to what this window had saved."
+    $dock.Controls.Add($d.infoOv)
+    $btnClearOv = New-Object RoundBtn
+    $btnClearOv.Text = 'Use window values'; $btnClearOv.Font = $fBold; $btnClearOv.Radius = 7
+    $btnClearOv.BackColor = [System.Drawing.Color]::FromArgb(200, 24, 18, 34); $btnClearOv.ForeColor = $cText; $btnClearOv.Border = (C '#7a6c8a')
+    $dock.Controls.Add($btnClearOv)
+    $d.btnClearOv = $btnClearOv
+    $btnClearOv.add_Click({
+        Invoke-UseWindowValues
+    })
+    Set-Variable -Name chkNo -Value $chkNo -Scope Script
+    $btnCancel.add_Click({ $script:ExitCode = 2; $form.Close() })
+    $btnPlay.add_Click({
+        try {
+            if ($script:Play.chkNo.Checked) { $script:ShowOnStart = '0' } else { $script:ShowOnStart = '1' }
+            $script:CurPreset = Resolve-CurrentPreset $Model
+            Save-State $Model
+            Save-Env $Model
+            try { [void](Save-MenuSettings) } catch { [void][System.Windows.Forms.MessageBox]::Show("Could not write the in-game menu file (" + $MenuSettings + "):`r`n" + $_.Exception.Message, $AppTitle, 'OK', 'Warning') }
+            try { Save-InputIni } catch { [void][System.Windows.Forms.MessageBox]::Show("Could not save the mouse settings (input.ini):`r`n" + $_.Exception.Message, $AppTitle, 'OK', 'Warning') }
+            if ($env:FREAK_UI_NOWARM -eq '1' -or -not (Get-Command Start-WarmView -ErrorAction SilentlyContinue)) {
+                $script:ExitCode = 0
+                $form.Close()
+            } else {
+                # PLAY keeps the window open and ALWAYS shows the "Preparing shaders" view (progress, Skip warm-up, Cancel; a complete cache shows "Shaders ready" at once;
+                # with the warm-up switched off it says so and goes on); exit 10 when it is time to start the game
+                $script:SyncPaused = $true
+                Start-WarmView $form $Root { param($c) $script:ExitCode = $c; $form.Close() } -Disabled:($script:Vals['warm_up'] -eq '0')
+            }
+        } catch {
+            [void][System.Windows.Forms.MessageBox]::Show("Could not save the settings:`r`n" + $_.Exception.Message, $AppTitle, 'OK', 'Error')
+        }
+    })
+    $pg.add_Resize({ Layout-Play $false })
+    Update-Ready
+    Update-Chips
+    Update-MenuOverrides
+    Layout-Play $true
+}
+
+# ----- lazily built tabs: GRAPHICS / PERFORMANCE / SYSTEM / TOOLS (groups by nav) and ALL OPTIONS (every option, search)
 function Ensure-Tab([int]$i) {
     $id = $script:TabIds[$i]
     if ($script:TabBuilt.ContainsKey($id)) { return }
     $script:TabBuilt[$id] = $true
+    if ($id -eq 'play') { return }
     $fl = $flows[$id]
     if (-not $fl) { return }
     $old = $form.Cursor; $form.Cursor = [System.Windows.Forms.Cursors]::WaitCursor
-    if ($id -eq 'main') {
-        $inl = New-InlineCard
-        foreach ($g in $Model.groups) {
-            if ($g.inline) {
-                foreach ($o in $g.all) {
-                    if ($o.kind -eq 'special' -or $o.id -eq 'hide_console') { continue }
-                    $r = New-Row $o $false; $inl.Controls.Add($r); [void]$inl.Tag.extra.Add($r)
-                }
-            }
-        }
-        $fl.Controls.Add($inl)
-        foreach ($g in $Model.groups) {
-            if ($g.inline -or $g.opts.Count -eq 0) { continue }
-            $fl.Controls.Add((New-GroupCard $g))
-        }
-    }
-    else {
+    if ($id -eq 'menu') { Build-MenuTab $fl }
+    elseif ($id -eq 'all') {
         foreach ($g in $Model.groups) {
             foreach ($o in $g.all) {
                 if ($o.kind -eq 'special' -or $o.id -eq 'mouse_config') { continue }
@@ -1667,59 +2668,106 @@ function Ensure-Tab([int]$i) {
             }
         }
     }
+    else {
+        if ($id -eq 'tools') {
+            $fl.Controls.Add((New-ToolCard $btnDetect $detTip (New-Label 'Reads your hardware and recommends a preset. Nothing changes until you press Apply.' $fSmall $cGrey)))
+            $fl.Controls.Add((New-ToolCard $btnMap 'Opens the GTA VI interactive map in your web browser (gtabase.com). Needs internet.' (New-Label 'Opens the interactive map in your browser.' $fSmall $cGrey)))
+            $bs = New-Object RoundBtn; $bs.Text = 'Mouse simulator'; $bs.BackColor = $cCard; $bs.ForeColor = $cText; $bs.Font = $fBold; $bs.Border = $cLine
+            $bs.add_Click({ Show-Simulator })
+            $fl.Controls.Add((New-ToolCard $bs 'Opens a small 3D scene in your browser that runs the same formula as the emulator, so you can feel the mouse aiming settings before playing.' (New-Label 'Try the mouse aiming feel in a 3D scene (browser).' $fSmall $cGrey)))
+            $bl = New-Object RoundBtn; $bl.Text = 'Open logs folder'; $bl.BackColor = $cCard; $bl.ForeColor = $cText; $bl.Font = $fBold; $bl.Border = $cLine
+            $bl.add_Click({ Open-Folder (Join-Path $Root 'logs') })
+            $fl.Controls.Add((New-ToolCard $bl 'Opens the logs folder (ultimo.log has the progress and errors of the last start).' (New-Label 'Where ultimo.log and the other logs are written.' $fSmall $cGrey)))
+            $bf = New-Object RoundBtn; $bf.Text = 'Open Freakshow folder'; $bf.BackColor = $cCard; $bf.ForeColor = $cText; $bf.Font = $fBold; $bf.Border = $cLine
+            $bf.add_Click({ Open-Folder $Root })
+            $fl.Controls.Add((New-ToolCard $bf 'Opens the folder that holds Play-Freak.cmd, the launcher, config and logs.' (New-Label 'The folder this launcher runs from.' $fSmall $cGrey)))
+        }
+        if ($id -eq 'system') {
+            Add-RowsGroups $fl $id 'top'
+            $fl.Controls.Add((New-InterfaceCard))
+            Add-RowsGroups $fl $id 'rest'
+            $bm = New-Object RoundBtn; $bm.Text = 'Mouse aiming...'; $bm.BackColor = $cAccent; $bm.ForeColor = [System.Drawing.Color]::White; $bm.Font = $fBold
+            $bm.add_Click({ Show-MouseDialog })
+            Update-MouseSummary
+            $fl.Controls.Add((New-ToolCard $bm 'Opens the mouse aiming window: the mouse moves the game''s right stick (camera). Set sensitivity, camera boost, deadzone, invert Y, enable it and choose the on/off key, with a 3D simulator that uses the same formula as the emulator. Use Save settings there to write input.ini.' $lblMouseSummary))
+        }
+        if ($id -ne 'system' -and $id -ne 'tools') { Add-RowsGroups $fl $id 'any' }
+        # inline-group options (plain rows) that belong to this tab
+        foreach ($g in $Model.groups) {
+            if (-not $g.inline) { continue }
+            foreach ($o in $g.all) {
+                if ($o.kind -eq 'special' -or $o.id -eq 'hide_console' -or $o.id -eq 'prompts') { continue }
+                if ((Get-OptNav $o) -ne $id) { continue }
+                $fl.Controls.Add((New-Row $o $false))
+            }
+        }
+        foreach ($g in $Model.groups) {
+            if ($g.inline -or $g.rows -or $g.opts.Count -eq 0) { continue }
+            if ((Get-GroupNav $g) -ne $id) { continue }
+            $fl.Controls.Add((New-GroupCard $g))
+        }
+    }
     $fl.ResumeLayout($true)
     & $fl.Tag
     Push-All
     $form.Cursor = $old
 }
 $flows = @{}
-foreach ($t in @(@{ id = 'main'; label = 'Main' }, @{ id = 'all'; label = 'All options (search)' })) {
+foreach ($nv in $Model.nav) {
+    $id = $nv.id
     $pg = New-Glass 0
     $pg.Dock = 'Fill'; $pg.Visible = $false
-    $tb = New-Object System.Windows.Forms.Button
-    $tb.Text = $t.label; $tb.Size = New-Object System.Drawing.Size(190, 30); $tb.Location = New-Object System.Drawing.Point((10 + 196 * $script:TabButtons.Count), 6)
-    Style-Button $tb $cCard $cText; $tb.Font = $fBold
+    $tb = New-Object NavTab
+    $tb.Text = $nv.label; $tb.Height = 40; $tb.FitWidth()
     $tabIndex = $script:TabButtons.Count
     $tb.add_Click(({ Select-Tab $tabIndex }.GetNewClosure()))
-    $tabStrip.Controls.Add($tb); [void]$script:TabButtons.Add($tb)
-    if ($t.id -eq 'all') {
-        $top = New-Glass 150
-        $top.Dock = 'Top'; $top.Height = 48
-        $sl = New-Label 'Search:' $fBold $cText; $sl.Location = New-Object System.Drawing.Point(14, 14); $top.Controls.Add($sl)
-        $search = New-Object System.Windows.Forms.TextBox
-        $search.Location = New-Object System.Drawing.Point(80, 11); $search.Width = 320; $search.BackColor = $cCard; $search.ForeColor = $cText; $search.BorderStyle = 'FixedSingle'
-        $top.Controls.Add($search)
-        $rb = New-Object System.Windows.Forms.Button
-        $rb.Text = 'Reset to defaults'; $rb.Size = New-Object System.Drawing.Size(150, 30); $rb.Location = New-Object System.Drawing.Point(420, 9)
-        Style-Button $rb $cCard $cText; $top.Controls.Add($rb)
-        $fl = New-Flow
-        $pg.Controls.Add($fl); $pg.Controls.Add($top); $fl.BringToFront()
-        $flows[$t.id] = $fl
-        $search.add_TextChanged(({
-            $q = $search.Text.Trim().ToLowerInvariant()
-            $fl.SuspendLayout()
-            foreach ($r in $script:AdvRows) {
-                $o = $r.Tag.opt
-                $gl = ''
-                if ($script:GroupById.ContainsKey($o.group)) { $gl = $script:GroupById[$o.group].label.ToLowerInvariant() }
-                $r.Visible = ($q -eq '' -or $o.label.ToLowerInvariant().Contains($q) -or $o.name.ToLowerInvariant().Contains($q) -or $o.id.ToLowerInvariant().Contains($q) -or $gl.Contains($q))
-            }
-            $fl.ResumeLayout()
-        }.GetNewClosure()))
-        $rb.add_Click({
-            $a = [System.Windows.Forms.MessageBox]::Show('Reset ALL options to their defaults?', $AppTitle, 'YesNo', 'Question')
-            if ($a -eq 'Yes') { Reset-Defaults $Model; $script:GroupSel = @{}; Push-All; Mark-Custom }
-        })
-    }
-    else {
-        $fl = New-Flow
-        $pg.Controls.Add($fl)
-        $flows[$t.id] = $fl
-    }
-    $tabHost.Controls.Add($pg); [void]$script:TabPages.Add($pg); [void]$script:TabIds.Add($t.id)
+    $navBar.Controls.Add($tb); [void]$script:TabButtons.Add($tb)
+    if ($id -eq 'play') { Build-PlayPage $pg }
+    else { $fl = New-Flow; $pg.Controls.Add($fl); $flows[$id] = $fl }
+    $tabHost.Controls.Add($pg); [void]$script:TabPages.Add($pg); [void]$script:TabIds.Add($id)
 }
+# ALL OPTIONS (search)
+$pgAll = New-Glass 0
+$pgAll.Dock = 'Fill'; $pgAll.Visible = $false
+$tbAll = New-Object NavTab
+$tbAll.Text = 'ALL OPTIONS'; $tbAll.Height = 40; $tbAll.FitWidth()
+$allIndex = $script:TabButtons.Count
+$tbAll.add_Click(({ Select-Tab $allIndex }.GetNewClosure()))
+$navBar.Controls.Add($tbAll); [void]$script:TabButtons.Add($tbAll)
+$topAll = New-Glass 150
+$topAll.Dock = 'Top'; $topAll.Height = 48
+$sl = New-Label 'Search:' $fBold $cText; $sl.Location = New-Object System.Drawing.Point(14, 14); $topAll.Controls.Add($sl)
+$search = New-Object System.Windows.Forms.TextBox
+$search.Location = New-Object System.Drawing.Point(80, 11); $search.Width = 320; $search.BackColor = $cCard; $search.ForeColor = $cText; $search.BorderStyle = 'FixedSingle'
+$topAll.Controls.Add($search)
+$rb = New-Object RoundBtn
+$rb.Text = 'Reset to defaults'; $rb.Size = New-Object System.Drawing.Size(150, 30); $rb.Location = New-Object System.Drawing.Point(420, 9); $rb.BackColor = $cCard; $rb.ForeColor = $cText; $rb.Border = $cLine
+$topAll.Controls.Add($rb)
+$flAll = New-Flow
+$pgAll.Controls.Add($flAll); $pgAll.Controls.Add($topAll); $flAll.BringToFront()
+$flows['all'] = $flAll
+$search.add_TextChanged(({
+    $q = $search.Text.Trim().ToLowerInvariant()
+    $flAll.SuspendLayout()
+    foreach ($r in $script:AdvRows) {
+        $o = $r.Tag.opt
+        $gl = ''
+        if ($script:GroupById.ContainsKey($o.group)) { $gl = $script:GroupById[$o.group].label.ToLowerInvariant() }
+        $r.Visible = ($q -eq '' -or $o.label.ToLowerInvariant().Contains($q) -or $o.name.ToLowerInvariant().Contains($q) -or $o.id.ToLowerInvariant().Contains($q) -or $gl.Contains($q))
+    }
+    $flAll.ResumeLayout()
+}.GetNewClosure()))
+$rb.add_Click({
+    $a = [System.Windows.Forms.MessageBox]::Show('Reset ALL options to their defaults?', $AppTitle, 'YesNo', 'Question')
+    if ($a -eq 'Yes') { Reset-Defaults $Model; $script:GroupSel = @{}; Push-All; Mark-Custom }
+})
+$tabHost.Controls.Add($pgAll); [void]$script:TabPages.Add($pgAll); [void]$script:TabIds.Add('all')
 
-# option rows of every group are built lazily (Details / All options)
+# tab buttons laid out after the brand
+$tx = $lblBrand.Right + 24
+foreach ($tb in $script:TabButtons) { $tb.Location = New-Object System.Drawing.Point($tx, 10); $tx += $tb.Width + 2 }
+& $placeNav
+
 Select-Tab 0
 Push-All
 if ($script:CurPreset -ne 'custom' -and -not ($Model.presets | Where-Object { $_.id -eq $script:CurPreset })) { $script:CurPreset = 'custom' }
@@ -1744,12 +2792,41 @@ function Save-Shot([string]$name) {
     $crop = $full.Clone((New-Object System.Drawing.Rectangle($dx, $dy, $form.ClientSize.Width, $form.ClientSize.Height)), $full.PixelFormat)
     $crop.Save((Join-Path $env:FREAK_UI_SHOT ($name + '.png')), [System.Drawing.Imaging.ImageFormat]::Png); $crop.Dispose(); $full.Dispose()
 }
+# PLAY tab check for the dev dump: every control of the bottom block must lie inside the window and the two columns must not overlap
+function Test-PlayLayout {
+    $d = $script:Play
+    $bad = @()
+    $cr = $form.ClientRectangle
+    foreach ($c in $d.dock.Controls) {
+        if (-not $c.Visible) { continue }
+        $r = $form.RectangleToClient($d.dock.RectangleToScreen($c.Bounds))
+        if (-not $cr.Contains($r)) { $bad += ('' + $c.GetType().Name + ':' + $c.Text) }
+    }
+    $left = 0; $right = 99999
+    foreach ($c in @($d.btnPlay, $d.btnCancel, $d.lblStatus, $d.lblSentence)) { if ($c.Right -gt $left) { $left = $c.Right } }
+    foreach ($b in $d.presetOrder) { if ($b.Right -gt $left) { $left = $b.Right } }
+    foreach ($ch in $script:Chips) { if ($ch.ctl.Visible -and $ch.ctl.Right -gt $left) { $left = $ch.ctl.Right } }
+    $left = [math]::Max($left, $d.presetInfo.Right)
+    foreach ($c in @($d.prompts.title, $d.prompts.cx, $d.chkNo)) { if ($c.Left -lt $right) { $right = $c.Left } }
+    $ov = ($left -gt $right)
+    $art = $form.ClientSize.Height - $navBar.Height - $d.dock.Height
+    return ('outside=[{0}] columnsOverlap={1} dockH={2} dockTop={4} pageH={5} artH={3}' -f ($bad -join ','), $ov, $d.dock.Height, $art, $d.dock.Top, $d.dock.Parent.Height)
+}
 $form.add_Shown({
     $form.Activate()
     $script:Ready = $true
+    # the game's F1 menu may save while this window is open (Freak-Settings.cmd): look at the file now and then, and when the window gets focus
+    $script:SyncTimer = New-Object System.Windows.Forms.Timer; $script:SyncTimer.Interval = 1500
+    $script:SyncTimer.add_Tick({ try { if (-not $script:SyncPaused -and -not $script:InDialog -and (Get-MenuFileStamp) -ne $script:MenuStamp) { Sync-FromMenuFile } } catch { } })
+    $script:SyncTimer.Start()
+    $form.add_Activated({ try { if (-not $script:SyncPaused -and -not $script:InDialog -and (Get-MenuFileStamp) -ne $script:MenuStamp) { Sync-FromMenuFile } } catch { } })
+    if ($env:FREAK_UI_PRESET) {   # dev hook: pick a preset like clicking its button (very_low|low|medium|high|very_high, old names work)
+        $hp = Resolve-PresetId $env:FREAK_UI_PRESET
+        if (@($Model.presets | Where-Object { $_.id -eq $hp }).Count -gt 0) { Apply-Preset $Model $hp; $script:GroupSel = @{}; Push-All; Refresh-PresetUi; Update-MenuOverrides }
+    }
     $script:ShownMs = $script:SW.ElapsedMilliseconds
     if ($env:FREAK_UI_TIMING) { [System.IO.File]::WriteAllText($env:FREAK_UI_TIMING, "shown_ms=$($script:ShownMs)`r`n") }
-    if ($env:FREAK_UI_SHOT -or $env:FREAK_UI_DUMP -or $env:FREAK_UI_AUTOPLAY -or $env:FREAK_UI_DETECT -or $env:FREAK_UI_MOUSE) {   # dev self-test hooks
+    if ($env:FREAK_UI_SHOT -or $env:FREAK_UI_DUMP -or $env:FREAK_UI_AUTOPLAY -or $env:FREAK_UI_DETECT -or $env:FREAK_UI_MOUSE -or $env:FREAK_UI_BINDINGS) {   # dev self-test hooks
         $script:tm = New-Object System.Windows.Forms.Timer; $script:tm.Interval = 700
         $script:tm.add_Tick({
             $script:tm.Stop()
@@ -1760,35 +2837,50 @@ $form.add_Shown({
                     foreach ($cs in @(@(980, 720), @(820, 560), @(1500, 900), @(0, 0))) {
                         if ($cs[0] -eq 0) { $form.WindowState = 'Maximized' } else { $form.ClientSize = New-Object System.Drawing.Size($cs[0], $cs[1]) }
                         for ($n = 0; $n -lt 4; $n++) { [System.Windows.Forms.Application]::DoEvents(); Start-Sleep -Milliseconds 80 }
+                        Select-Tab 0
+                        for ($n = 0; $n -lt 2; $n++) { [System.Windows.Forms.Application]::DoEvents(); Start-Sleep -Milliseconds 60 }
                         if ($env:FREAK_UI_SHOT) { Save-Shot ('size-{0}x{1}' -f $form.ClientSize.Width, $form.ClientSize.Height) }
-                        $inside = $footer.ClientRectangle.Contains($btnPlay.Bounds) -and $footer.ClientRectangle.Contains($btnCancel.Bounds)
-                        $lines += ("client={0}x{1} footer={2} play={3} cancel={4} playVisible={5} insideFooter={6}" -f $form.ClientSize.Width, $form.ClientSize.Height, $footer.Bounds, $btnPlay.Bounds, $btnCancel.Bounds, $btnPlay.Visible, $inside)
+                        $lines += ("client={0}x{1} play={2} cancel={3} playVisible={4} {5}" -f $form.ClientSize.Width, $form.ClientSize.Height, $btnPlay.Bounds, $btnCancel.Bounds, $btnPlay.Visible, (Test-PlayLayout))
                     }
                     [System.IO.File]::WriteAllText($env:FREAK_UI_DUMP, (($lines -join "`r`n") + "`r`n"))
                     $form.WindowState = 'Normal'; $form.ClientSize = New-Object System.Drawing.Size(980, 720)
+                }
+                if ($env:FREAK_UI_SIZE -match '^(\d+)x(\d+)$') {   # dev hook: window client size WxH before the shots
+                    $form.WindowState = 'Normal'; $form.ClientSize = New-Object System.Drawing.Size([int]$Matches[1], [int]$Matches[2])
+                    for ($n = 0; $n -lt 4; $n++) { [System.Windows.Forms.Application]::DoEvents(); Start-Sleep -Milliseconds 80 }
+                }
+                if ($env:FREAK_UI_MENU_TOUCH) {   # dev hook: "KEY=value,KEY=value" is written into the menu file as the game's F1 menu would, then the window reloads it
+                    $ents = Get-MenuFileEntries
+                    foreach ($pair in $env:FREAK_UI_MENU_TOUCH.Split(',')) { $i = $pair.IndexOf('='); if ($i -gt 0) { $ents[$pair.Substring(0, $i)] = $pair.Substring($i + 1) } }
+                    [System.IO.File]::WriteAllText($MenuSettings, ((@($ents.Keys | ForEach-Object { $_ + '=' + $ents[$_] }) -join "`r`n") + "`r`n"), [System.Text.Encoding]::ASCII)
+                    Sync-FromMenuFile
+                    [System.Windows.Forms.Application]::DoEvents()
                 }
                 if ($env:FREAK_UI_MODE) {   # dev hook: "group=mode,group=mode" (like clicking the master buttons)
                     foreach ($pair in $env:FREAK_UI_MODE.Split(',')) { $kv = $pair.Split('='); if ($kv.Count -eq 2) { Apply-GroupMode $kv[0] $kv[1] } }
                     [System.Windows.Forms.Application]::DoEvents()
                 }
                 if ($env:FREAK_UI_MOUSE) { Show-MouseDialog }
+                if ($env:FREAK_UI_BINDINGS) { Show-BindingsDialog }
                 if ($env:FREAK_UI_DETECT) { Invoke-DetectPc; [System.Windows.Forms.Application]::DoEvents() }   # dev hook: apply|cancel, no blocking dialog
                 if ($env:FREAK_UI_SHOT) {
                     for ($i = 0; $i -lt $script:TabPages.Count; $i++) {
                         Select-Tab $i; [System.Windows.Forms.Application]::DoEvents(); Start-Sleep -Milliseconds 300; [System.Windows.Forms.Application]::DoEvents()
                         Save-Shot ("tab$i")
                     }
-                    # main tab again with the CPU group's Details open (FREAK_UI_OPEN = group id, default cpu)
+                    # the group's Details open (FREAK_UI_OPEN = group id, default cpu), on the tab that holds it
                     $og = $env:FREAK_UI_OPEN; if (-not $og) { $og = 'cpu' }
-                    Select-Tab 0
+                    if ($script:GroupById.ContainsKey($og)) { Select-TabById (Get-GroupNav $script:GroupById[$og]) } else { Select-Tab 0 }
                     Set-GroupOpen $og $true
                     [System.Windows.Forms.Application]::DoEvents(); Start-Sleep -Milliseconds 300; [System.Windows.Forms.Application]::DoEvents()
                     Save-Shot 'tab0-details'
-                    $script:ExitCode = 2; $form.Close()
+                    Select-Tab 0
+                    if ($env:FREAK_UI_WARM_FAKE) { Start-WarmView $form $Root { param($c) $script:ExitCode = $c; $form.Close() } }
+                    else { $script:ExitCode = 2; $form.Close() }
                 }
                 if ($env:FREAK_UI_AUTOPLAY -eq 'play') { $btnPlay.PerformClick() }
                 elseif ($env:FREAK_UI_AUTOPLAY -eq 'cancel') { $btnCancel.PerformClick() }
-                elseif ($env:FREAK_UI_DUMP -or $env:FREAK_UI_DETECT -or $env:FREAK_UI_MOUSE) { $script:ExitCode = 2; $form.Close() }
+                elseif ($env:FREAK_UI_DUMP -or $env:FREAK_UI_DETECT -or $env:FREAK_UI_MOUSE -or $env:FREAK_UI_BINDINGS) { $script:ExitCode = 2; $form.Close() }
             } catch { [System.IO.File]::WriteAllText($env:TEMP + '\freak-ui-error.txt', ($_ | Out-String)); $script:ExitCode = 2; $form.Close() }
         })
         $script:tm.Start()

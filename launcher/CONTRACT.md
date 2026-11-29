@@ -36,6 +36,28 @@ The Rust source tree (crates, apps, Cargo.toml, target*) stays in ROOT as it is;
 5. Every tunable in Play-Freak.cmd must be `if not defined NAME set "NAME=default"` (so the generated file wins);
    then the existing logic (warm-up, runner selection, logging) runs.
 
+## Hidden console, shader warm-up view, single instance (v4)
+- Play-Freak.cmd reads `opt.hide_console` (default 1) and `HIDE_CONSOLE` (env wins) BEFORE anything else. If hiding is wanted and none of
+  `FREAK_HIDDEN=1`, `FREAK_NOHIDE=1`, `FREAK_UIDONE=1` is set it relaunches itself at once in a window-less cmd (`FREAK_HIDDEN=1`) and exits;
+  the hidden child opens the start screen (a WinForms window, independent of the console). If the screen turned *Hide console window* off,
+  the hidden child relaunches a visible console (`FREAK_NOHIDE=1 FREAK_UIDONE=1`) and exits. `Freak-Settings.cmd` (`FREAK_NOHIDE=1`) stays visible.
+- Exit codes of the launcher: `0` PLAY (the cmd does its own warm-up), `10` PLAY and the shaders are already handled (progress view finished, or
+  *Skip warm-up* confirmed): the cmd sets `FREAK_WARMED=1` (process environment only, never written to launcher-env.cmd) and skips its warm-up; `2` cancelled.
+  **The view is ALWAYS shown (round 8)**: a complete cache shows it for a moment (`Shaders ready`, then exit 10); `warm_up` (`AQUECER`) = 0 shows `Warm-up disabled in settings` for ~1.6 s and exits 10 without starting a child (`Start-WarmView -Disabled`; `-WarmOnly` reads `AQUECER` from the environment); a hidden or visible console and `show_on_start=0` make no difference: `Play-Freak.cmd` now sends every start without `FREAK_WARMED=1` to `-WarmOnly` (`FREAK_NOWARMVIEW=1` = old console progress bar, dev switch). Only `FREAK_UI_NOWARM=1` (dev) keeps the old "PLAY exits 0 at once".
+- After PLAY the window stays open and shows the *Preparing shaders* view (`launcher\Warm-View.ps1`, `Start-WarmView`): a hidden child
+  `cmd /c Play-Freak.cmd warmonly` (same settings and variables as the game; skips UI, lock, hide logic and the PC-buttons mirror) runs the
+  `PS-WARM` block, which writes the file in `FREAK_WARM_PROGRESS` (`logs\aquecimento.progress`, `key=value`: state=running|checking|done|incomplete|timeout|skipped,
+  done, total, elapsed, missing) and the text log `logs\aquecimento.log`. A UI timer polls it (never blocks). Child exit code: 0 complete, 3 incomplete, other = failure.
+  Buttons: Cancel (kills the child tree, exit 2), Skip warm-up (Yes/No question, default No; Yes kills the child, exit 10), and on incomplete/failure
+  Start anyway (exit 10) / Close (exit 2). Closing the window counts as Cancel. `-WarmOnly` shows only this view (used by the cmd when the console is hidden
+  and `show_on_start=0`; exits 10 or 2). A cache with nothing to make skips the second check run, so a complete cache finishes at once.
+- Single instance: `logs\play.lock` = `<cmd PID>|<start ticks>` created (CreateNew) by the cmd that does the work; a live owner gives the message box
+  "Freakshow is already starting (preparing shaders). Please wait." and exit 9; a dead owner = stale lock, replaced. Released when the game ends or before a relaunch.
+- Option `warm_up` is labelled "Warm up shaders before playing" (`AQUECER`, default on).
+- Dev hooks: `FREAK_UI_WARM_FAKE=<seconds>` fake progress (no child), `FREAK_UI_WARM_FAKE_RESULT=ok|incomplete|fail`, `FREAK_UI_WARM_SKIP=yes|no` answers the Skip question,
+  `FREAK_UI_WARM_AUTOSKIP=<s>` / `FREAK_UI_WARM_AUTOCANCEL=<s>` click Skip/Cancel after s seconds, `FREAK_WARM_CMD` replaces Play-Freak.cmd, `FREAK_UI_NOWARM=1` old PLAY behaviour,
+  `FREAK_UI_SHOT` also saves `warm.png` (50%), `warm-starting.png`, `warm-problem.png`. Cmd side: `FREAK_LOCKFILE`, `FREAK_LOCKTEST=1` (lock in dry runs), `FREAK_NOMSGBOX=1` (print instead of message boxes).
+
 ## launcher-env.cmd
 Only `set "NAME=value"` lines, ASCII, CRLF, first line `@echo off`. NAME is either a Play-Freak.cmd level variable
 (ESCALA, CONSOLA, LUZ, LUZ_NIVEL, TEXTURAS, PULAR_PASSES, USAR_ICONES_PC, PATCH_CBV, ... exactly the names
@@ -120,10 +142,10 @@ when no mode matches, the card shows "- custom". Presets (Max FPS / Balanced / Q
 `level: basic`, not inline, with preset values; an option with NO `presets` object follows its `default` in presets.
 Inline options are never changed by presets: `prompts` (Xbox/PC buttons), `hide_console`, the mouse window and
 anything in a group with `"inline": true`.
-Fixed groups of the shipped catalogue: `res` (Resolution & scale: render scale, output, VRAM/buffers), `light`
-(Light & shadows), `imgfix` (Image quality & fixes), `cpu` (CPU performance), `interface` + `controls` (inline: Xbox/PC
-buttons, hide console, mouse aiming), `advanced` (Diagnostics & advanced: logging, thread/pipeline expert switches,
-risky options). Defaults unchanged: HIDE_CONSOLE=1, Xbox buttons, PULAR_PASSES=0.
+Groups of the shipped catalogue (v3, see "Photo menu layout" at the end): rows groups `g_picture`, `g_dlss`, `g_rate`, `g_light`
+(GRAPHICS), `sys_window`, `sys_overlay` (SYSTEM); cards `res` (Output & upscaler), `light` (Indirect lighting mode), `imgfix`
+(Image quality & fixes), `cpu` (CPU performance), `memory` (VRAM & buffers), `advanced` (Diagnostics & advanced); inline groups
+`interface` + `controls` (Xbox/PC buttons, hide console, mouse aiming). Defaults unchanged: HIDE_CONSOLE=1, Xbox buttons, PULAR_PASSES=0.
 
 ## options-extra.json (extension point)
 If `launcher\options-extra.json` exists (or `-ExtraFile <path>`), it is loaded after options.json and merged:
@@ -135,10 +157,10 @@ Env/state output (launcher-env.cmd lines, `opt.<id>` in launcher-state.ini) incl
 `-Check` validates the merged catalogue and reports how many options came from the extra file.
 
 ## Window dev hooks (environment variables, for testing only)
-`FREAK_UI_SHOT=<dir>` saves tab0.png (Main), tab1.png (All options), tab0-details.png (a group's Details open; group id
-from `FREAK_UI_OPEN`, default cpu) and exits 2; `FREAK_UI_DUMP=<file>` writes layout checks at 4 window sizes (with
+`FREAK_UI_SHOT=<dir>` saves tab<i>.png for every window tab in order (0 PLAY, 1 GRAPHICS, 2 PERFORMANCE, 3 SYSTEM, 4 TOOLS, 5 ALL OPTIONS),
+tab0-details.png (a group's Details open, on the tab that holds it; group id from `FREAK_UI_OPEN`, default cpu) and exits 2; `FREAK_UI_DUMP=<file>` writes PLAY-tab layout checks (`outside=[]` = nothing cut, `columnsOverlap`) at 4 window sizes (with
 FREAK_UI_SHOT it also saves size-WxH.png); `FREAK_UI_AUTOPLAY=play|cancel` clicks PLAY/Cancel; `FREAK_UI_MODE=cpu=fps,res=fps`
-clicks group master buttons first; `FREAK_UI_TIMING=<file>` writes the time to first show; `FREAK_INPUT_INI` redirects input.ini.
+clicks group master buttons first; `FREAK_UI_TIMING=<file>` writes the time to first show; `FREAK_UI_SIZE=WxH` sets the window client size before the shots (keep it under the screen height; 980x720 and 820x560 are the tested sizes); `FREAK_INPUT_INI` redirects input.ini.
 
 ## Header buttons: Detect my PC, Interactive map
 - **Detect my PC** runs `tools\Detect-Hardware.ps1 -Json` in a child process (read-only; nothing is changed or sent), shows a dialog
@@ -168,3 +190,122 @@ and every mouse-dialog control have a round "i" button instead of always-visible
 the selected card has an accent border. The mouse dialog exposes only keys the emulator reads (`gameinput.rs`): `MouseEnabled`, `MouseInvertY`,
 `MouseSensitivity` (0.05-20, game default 1.0), `MouseCameraBoost` (0.5-4, default 1.0), `MouseDeadzone` (0-0.9, default 0.05), `MouseToggle` (F2-F12, default F4).
 A key missing from an existing input.ini is read as the emulator's own default. "Save settings" writes `input.ini` (FREAK_INPUT_INI respected, other lines kept) and shows "Saved".
+
+## Window layout v2 (PLAY / GRAPHICS / PERFORMANCE / SYSTEM / TOOLS)
+The window is: top bar (FREAKSHOW + tabs, underline in accent pink) over the GTA VI art (`assets\background.jpg`, whole window, light veil kept).
+Accents: pink `#e8447a`, orange `#f5883a`. Buttons are flat rounded custom controls (`RoundBtn`), tabs `NavTab`, summary chips `Pill`.
+- **PLAY** (built at start): bottom block over the art = `PRESET` strip (VERY LOW / LOW / MEDIUM / HIGH / VERY HIGH / CUSTOM, each button as wide as its text, a second row when they do not fit), summary chips, PLAY (pink->orange gradient),
+  CANCEL (exit 2), status text + one-line sentence, and on the right: Xbox/PC picture cards, **Hide console window** (default on), "Don't show this screen again".
+  Status = `Ready` + "Everything Freakshow needs is in place." only when `bin\freak-play.exe` and `<parent>\game_scarlett_master.exe` exist; otherwise `Not ready` and
+  the problems in red (PLAY stays clickable).
+- **GRAPHICS / PERFORMANCE / SYSTEM / TOOLS**: built on first visit. They list the "rows" groups of the tab (heading + one plain row per option), the group cards
+  whose `nav` matches, plus plain rows for options of inline groups whose `nav` matches (`skip_passes` -> PERFORMANCE). SYSTEM also has an Interface card (the same Xbox/PC + Hide console controls, kept in sync with PLAY)
+  and the Mouse aiming button; TOOLS has Detect my PC, Interactive map, Mouse simulator, Open logs folder, Open Freakshow folder.
+- **ALL OPTIONS** (6th tab): every option with variable name, search, Reset to defaults.
+- Every option row / group / preset / chip keeps its round "i" tooltip.
+
+### options.json additions
+- `nav`: `[ {"id":"play","label":"PLAY"}, {"id":"graphics",..}, {"id":"performance",..}, {"id":"system",..}, {"id":"tools",..} ]` window tabs (order = on screen; defaults to these five).
+- group `"nav": "graphics|performance|system|tools"` (default `performance`; unknown value = `-Check` problem); option `"nav"` overrides it for options of inline groups.
+- presets: `"short"` = text on the PLAY button (LOW/MEDIUM/HIGH/ULTRA); `"inherit": "<preset id>"` = a preset that takes every value from another preset and only needs
+  `presets.<id>` on the options that differ (`-Check` does not require the full set for it). Shipped (round 8): `very_low`=VERY LOW (inherits low), `low`=LOW (the former performance), `medium`=MEDIUM (the former balanced, identical result), `high`=HIGH (the former quality),
+  `very_high`=VERY HIGH (inherits high; texture_look_ms 1000, ambient_settle 500,3; render scale stays 0.75, Series S profile untouched - 1.0 crashes Series S). The old ids performance/balanced/quality/ultra are aliases (`Resolve-PresetId`: `-Preset`, `launcher-state.ini preset=`, the detector).
+  CUSTOM is not a preset: it is selected whenever the values match none; clicking it opens GRAPHICS.
+- `summary_chips`: `[ {"option":"<id>", "text":"{label}", "labels":{"<value>":"CHIP TEXT"}, "hide_values":["0",""], "tip":"..."} ]` in order. `{value}` = raw value,
+  `{label}` = `labels[value]` else the value's label from `values`. Chips of unknown option ids are skipped, so replacing the catalogue never breaks the screen.
+
+## Photo menu layout (v3): the VIctory-NVIDIA settings menu replaces the content of the start screen
+The start screen is the ONLY place that configures the game (the in-game F1 menu was removed). Its main rows are the options of the
+VIctory-NVIDIA menu, in the menu's order and wording; every older option still exists (cards below the rows, "Diagnostics & advanced",
+ALL OPTIONS with search). Tabs:
+- **GRAPHICS**: rows `Picture` (Series X picture, Series S picture = render scale), `DLSS and frame generation` (DLSS, DLSS model, Frame generation,
+  Frame generation type, MFG unlocker), `Frame rate` (Frame rate cap), `Light and effects` (Light estimate, Reflection estimate, Fog cap, Ray tracing,
+  Water light, Heat haze and decal defrag, Early depth test); then cards `Output & upscaler`, `Indirect lighting mode`, `Image quality & fixes`.
+- **PERFORMANCE**: Skip frames, `CPU performance` (rounds 4 and 5), `VRAM & buffers`, `Diagnostics & advanced`.
+- **SYSTEM**: `Window and input` (Fullscreen, Fullscreen size, Mouse capture, English keyboard, Console = Series S/X), the Interface card (Xbox/PC buttons +
+  Hide console window, default on), `On-screen readout` (FPS at the top, Stats panel F3), Mouse aiming.
+- Presets LOW/MEDIUM/HIGH/ULTRA still apply to every `level: basic` option with preset values, including the ones in rows groups. The values of the fork author
+  that were pending in Max FPS are now in `performance`: POOL_SMALL=0, SYNC_FINE=1, CARD_BUFFERS_MIN_KB=64 (author's values, not measured here); balanced/quality/ultra unchanged.
+
+### Schema additions
+- Group `"rows": true` = no card and no master buttons: a heading (group label + info button) and one plain row per option. Presets still touch the group's options
+  (unlike `inline`, which never does). `"rows"` and `"inline"` together = `-Check` problem. Group `"slot": "top"` (SYSTEM only) puts the rows above the Interface card; other rows groups go below it.
+- Option `"order": <number>`: sort key inside its group (options without one follow, in file order).
+- Option `"available": false` + optional `"unavailable_note"`: NOT IMPLEMENTED YET. The row is greyed (control disabled, no tags), shows the state text (the note up to its first
+  ":") under the label, a tooltip with the full note, and the value is **never written to launcher-env.cmd** (state file always keeps the default; master buttons, presets and Detect my PC
+  skip it). An option whose `requires` target is unavailable becomes unavailable too (so `fullscreen_res` follows `fullscreen`). The default note is "NOT IMPLEMENTED YET: ...".
+  Notes used: `NOT IMPLEMENTED YET` (DLSS family: needs the NVIDIA Streamline layer), `DISABLED ON PURPOSE` (MFG unlocker: third-party mod, not downloaded),
+  `SET BY SERIES X PICTURE` (native_1440p / render_1080p: the combined row writes those variables). **To enable an option, set `"available": true` (or delete the line)**: in its own
+  object for options defined in options.json, in `option_overrides` for options defined in options-extra.json (see the table below).
+- Value `"env": { "NAME": "value", ... }`: the chosen value writes exactly these variables (instead of `name`=value); `name` may then be empty (it is derived from the env keys for display and search).
+  Used by `series_x_picture`, `dlss`, `frame_generation`, `frame_gen_type`.
+- Top-level `"option_overrides": { "<option id>": { field: value, ... } }` (options.json only): fields laid over an option of ANY file before it is built; this is how options.json relabels,
+  regroups, re-words or marks unavailable the options that live in options-extra.json (which another agent owns). Unknown id = `-Check` problem.
+- `-Check` prints the list of unavailable options and `WARNING:` lines for a variable written by two available options (the later line wins).
+
+### Photo item -> option -> variable (state)
+| Photo item | Option id (file) | Variable written | State |
+|---|---|---|---|
+| DLSS | dlss (options.json) | VICTORY_DLSS=1 + VICTORY_DLSS_MODE=quality/balanced/performance/dlaa | unavailable |
+| FRAME GENERATION | frame_generation | VICTORY_FRAMEGEN=1 + VICTORY_FRAMEGEN_X=2..6 | unavailable |
+| FRAME GEN TYPE | frame_gen_type | VICTORY_FSR_FRAMEGEN=1 (only for FSR 3) | unavailable |
+| MFG UNLOCKER | mfg_unlocker | VICTORY_MFG_UNLOCKER=1 | unavailable, disabled on purpose (third-party mod, not downloaded) |
+| FRAME RATE CAP | frame_interval_us (extra, override) | VICTORY_FRAME_INTERVAL_US (1000 / 8333 / 16667 / empty = game's 30) | unavailable (flip in option_overrides) |
+| FPS AT THE TOP | fps_line (extra, override) | VICTORY_FPS_LINE | unavailable |
+| STATS PANEL (F3) | panel | VICTORY_PANEL | active |
+| FULLSCREEN (NO BORDER) | fullscreen (+ fullscreen_res, follows it) | VICTORY_FULLSCREEN (+ VICTORY_FULLSCREEN_RES) | unavailable |
+| MOUSE CAPTURE | mouse_capture (extra, override) | VICTORY_MOUSE_CAPTURE | unavailable |
+| ENGLISH KEYBOARD | english_keyboard (extra, override) | VICTORY_IME_ENGLISH | unavailable |
+| CONSOLE | console_profile | CONSOLA | active |
+| SERIES X PICTURE | series_x_picture | VICTORY_NATIVE_1440P=1 (2560x1440) / VICTORY_RENDER_1080P=1 (1080p to 1440p) / nothing (3840x2160) | unavailable |
+| SERIES S PICTURE (3D resolution) | render_scale | ESCALA (0.5 / 0.667 / 0.75) | active |
+| DLSS MODEL | dlss_model | VICTORY_DLSS_PRESET | unavailable |
+| LIGHT ESTIMATE | ambient_stand_in | VICTORY_AMBIENT | active |
+| REFLECTION ESTIMATE | ambient_specular (extra, override) | VICTORY_AMBIENT_SPECULAR | unavailable |
+| FOG CAP | fog_cap | VICTORY_AMBIENT_AIR | active |
+| RAY TRACING | bvh_builder | VICTORY_BVH_BUILDER | active |
+| WATER LIGHT | water_skip (inverted: Off = VICTORY_WATER_SKIP=1) | VICTORY_WATER_SKIP | active |
+| HEAT HAZE AND DECAL DEFRAG | leave_out (extra, override) | VICTORY_LEAVE_OUT | active |
+| EARLY DEPTH TEST | early_depth (extra, override) | VICTORY_EARLY_DEPTH | unavailable |
+
+Not touched: the extra options' own entries in options-extra.json (another agent owns that file); `native_1440p` and `render_1080p` are kept there but marked unavailable here so
+that `series_x_picture` is the only writer of those two variables.
+
+## Presets (round 8) and the two menus
+Preset ids (`presets` of options.json, keys of every option's `presets` object): `very_low` (short VERY LOW, inherits `low`), `low`, `medium`, `high`, `very_high` (inherits `high`).
+Aliases: performance=low, balanced=medium, quality=high, ultra=very_high (`-Headless -Preset`, `launcher-state.ini preset=`, `FREAK_UI_PRESET`, the detector's recommendation). The state file always writes the new id.
+- VERY LOW: 3D scale 0.5 + every CPU saver on + expensive extras off. LOW: the former Max FPS (3D scale 0.58, not tested in the game). MEDIUM: the former Balanced, result identical (checked: launcher-env.cmd of the old `-Preset balanced` = `-Preset medium` apart from the new loop-3 defaults STATE_DEDUP=0 and MEM_TAGS=0). HIGH: the former Quality. VERY HIGH: the former Ultra. Table of values: `options-guide.md`.
+- `Test-PresetOpt`: basic, non-inline options (as before). New `Test-PresetAdvOpt`: ADVANCED options that carry a `very_low` preset value (the experimental ported CPU savers, `ambient_specular`, `early_depth`): VERY LOW sets them, every other preset resets them to their `default`. `leave_out` is `level: basic` (override) with values for all presets (VERY LOW: left out).
+- Group master buttons: `fps` = `very_low` values, `default` = `medium`, `quality` = `high`.
+- `-Check` fails when any `render_scale` value, default or preset value is 1.0 or more (never on the Series S) and when a row of `options-menu.json` points at an unknown option / value / key.
+- CUSTOM lights up when no preset matches; at start the saved preset is kept only if it still matches the values (after the menu file is read), else the first matching, else CUSTOM.
+- `options-loop3.json` (GPU/memory loop) is loaded like loop and loop2 (its duplicates of `texture_look_ms` and `root_bind_cache` were removed; `-Check` still WARNs for the `*_t` thread options that write the same variable as their older twin: the later line wins and they default to unset). `wave64_lower` (VICTORY_WAVE64_LOWER, water light) sits in `g_light` (GRAPHICS), `commit_critical_mb` / `prefetch_critical_mb` / `prefetch_pressure_mb` in `memory` (PERFORMANCE), all off by default. HIGH and VERY HIGH record `wave64_lower = 5dc3b25986622949,6f225b641c5b0708` but the option is `level: advanced` without a `very_low` value, so no preset applies it (available only).
+
+## In-game F1 menu: the F1 MENU tab and the synchronisation rule (round 7 + 8)
+The game's F1 menu (`crates/victory-gpu/src/host/menu.rs`) saves each choice at once in `%LOCALAPPDATA%\VIctory\menu-settings.txt` (`VICTORY_MENU_FILE` names another file):
+lines `KEY=value`, `#` comments, **an empty value means "remove this variable"**. The emulator applies the lines over the process environment at the start, AFTER `launcher-env.cmd` and the
+defaults of `Play-Freak.cmd` (so: **values of the game = launcher-env.cmd + the file**), only the 20 keys of `victory_gpu::menu_settings::KEYS` (`options-menu.json` `menu.keys` lists the same 20):
+`VICTORY_FRAME_INTERVAL_MS/_US, FPS_LINE, PANEL, FULLSCREEN, MOUSE_CAPTURE, MNK, IME_ENGLISH, MENU_CONSOLE, NATIVE_1440P, RENDER_1080P, RENDER_SCALE, OWN_UPSCALER, AMBIENT, AMBIENT_SPECULAR, AMBIENT_AIR, BVH_BUILDER, WATER_SKIP, LEAVE_OUT, EARLY_DEPTH`.
+A `VICTORY_RENDER_SCALE` of 1.0 or more is never applied with the Series S. `input.ini` is separate (KEY BINDINGS and the mouse dialog; the last writer wins for `MouseSensitivity`).
+
+`launcher\options-menu.json` (loaded with the catalogue; ids must not collide) holds the option `mnk` (`VICTORY_MNK`: empty = ON, `0` = OFF, group `sys_window`) and `menu`: `keys`, `switch_keys` (the on/off
+variables where `0` = not set), `var_option` (key -> option id, for values no row offers), `rows` (the 22 lines in the menu's order: `label`, `live`, `only` = `series-x`/`series-s` console,
+`options`, `vars`, `tip`, `choices` = `{label, menu: {KEY: value}, set: {option id: value}}`; `gray` rows are NOT IMPLEMENTED and write nothing) and `bindings` (the 21 KEY BINDINGS lines).
+The `frame_interval` option (VICTORY_FRAME_INTERVAL_MS) is now the FRAME RATE CAP row (1 / 8.333 / 16.667 / unset); `frame_interval_us` is back in the advanced group; `series_x_picture` is available.
+
+**Window -> game (PLAY, headless, every run):** `Save-MenuSettings` computes the 20 values from the window values (`Get-MenuValues` = the pairs of `launcher-env.cmd` + the derivations of `Play-Freak.cmd`: ESCALA ->
+VICTORY_RENDER_SCALE, CONSOLA -> VICTORY_MENU_CONSOLE, LUZ=plana -> `constant:LUZ_NIVEL` when no VICTORY_AMBIENT, LUZ=rt -> BVH; a variable the window leaves empty is written EMPTY, which removes the cmd default - e.g. FOG CAP NONE;
+on/off values `0` are written empty; the window's Light estimate Off (`0`) is written empty like the menu's OFF) and writes `menu-settings.txt` through a `.tmp` file: comments and other lines are kept, lines of the 20 keys keep their order
+(new ones are appended in KEYS order), the previous file is copied to `menu-settings.<unix seconds>.bak` when anything changes, nothing is rewritten when the file already holds the same values. Presets change the window values, so they
+change these keys too. `launcher-env.cmd` and the file therefore never disagree (the file only adds the explicit empties).
+**Game -> window (opening, and while open):** `Import-MenuSettings` reads the file after `launcher-state.ini` and puts the values into the window options (row by row: the choice of the menu row whose values match, else key by key
+through `var_option`; a value no option offers, such as `constant:0.70`, is added to the option's list as `... (from in-game menu)`). Options that changed get a mark (**from in-game menu**, amber, with a tooltip that quotes the key and the
+old value) on every row (GRAPHICS / PERFORMANCE / SYSTEM / ALL OPTIONS rows and the F1 MENU tab); the PLAY tab line says `In-game menu (F1): same as this window` or `N value(s) shown from the game's menu`. The preset is recomputed
+(CUSTOM when none matches). While the window is open a 1.5 s timer and the window's Activated event compare the file's stamp and import only the keys that differ from the last snapshot (so a window edit is not overwritten by an old file value).
+A preset click clears the marks. **Use window values** (PLAY tab button, visible with marks) and the F1 tab's **RESET IN-GAME OVERRIDES (N SAVED)** (N = keys in the file; asks first; moves the file to `.bak`, nothing is deleted) put the marked rows back to what the window had
+saved (`Revert-MenuMarks`). `-Check` and `-WarmOnly` do not read the file; `-Headless` reads it (after the state file, before `-Preset`) and writes it.
+**KEY BINDINGS (MOUSE AND KEYBOARD)** (F1 MENU tab) is a dialog with the same 20 lines + MOUSE SENSITIVITY as the game's list; Change then a key or mouse button (names as `binds::name`: LMB/RMB/MMB/Mouse4/5, Shift, Ctrl, F2-F12 ...; Esc cancels) writes `Name = Key` to `input.ini` at once.
+Dev hooks (round 8): `FREAK_UI_PRESET=very_low|low|medium|high|very_high` (like clicking the button), `FREAK_UI_MENU_TOUCH=KEY=value,KEY=value` (writes the lines into the menu file as the game would, then the window reloads it), `FREAK_UI_USEWIN=yes|no` (answers the
+Use-window-values / RESET questions), `FREAK_UI_BINDINGS=1|<key name>` (opens the dialog without blocking; saves `bindings-dialog.png`; a key name assigns it to MOVE FORWARD first), `FREAK_UI_NOWARM_VIEW=1` (`-WarmOnly` shows the disabled view).
+Always use a test root (`-Root`) and `VICTORY_MENU_FILE` / `FREAK_INPUT_INI` in tests: `-Headless` and PLAY write the menu file.
+Window tabs now: 0 PLAY, 1 GRAPHICS, 2 PERFORMANCE, 3 SYSTEM, 4 F1 MENU, 5 TOOLS, 6 ALL OPTIONS (`FREAK_UI_SHOT` writes `tab0..tab6.png`; the nav entry `menu` is in options.json `nav`).

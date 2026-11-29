@@ -232,6 +232,20 @@ pub(crate) fn missing(p: &Pending) -> Option<String> {
     }
 }
 
+/// Loop 4 (`VICTORY_DROP_WHY=1`): why `p` has no host pipeline, as a place in the panel's
+/// drop breakdown: 1 left out on purpose, 2 still being made, 3 made and refused (a shader
+/// that does not translate), 4 it has one (the draw was dropped for another reason).
+pub(crate) fn drop_kind(p: &Pending) -> usize {
+    if p.left_out.is_some() {
+        return 1;
+    }
+    match p.made.get() {
+        None => 2,
+        Some(None) => 3,
+        Some(Some(_)) => 4,
+    }
+}
+
 /// The hashes of the shaders `p` is made of.
 pub(crate) fn hashes(p: &Pending) -> String {
     let hashes: Vec<&str> = p.shaders.iter().map(|s| s.hash.as_str()).collect();

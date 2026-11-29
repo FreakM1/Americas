@@ -1,0 +1,411 @@
+{
+ "version": 1,
+ "note": "Options of the third loop (docs-loop3-gpu.md). Same schema as options-loop2.json. Defaults off. Loaded by Freak-Launcher.ps1 (round 8). The duplicates of options that already exist (texture_look_ms, root_bind_cache) were removed. wave64_lower: HIGH and VERY HIGH record the water-light value but it is level advanced, so no preset applies it (available, off by default). The new switches (WAVE64_LOWER, COMMIT_CRITICAL_MB, PREFETCH_*_MB, STATE_DEDUP, MEM_TAGS) need a rebuilt freak-play.exe (the code is not in bin\\ yet); the entries marked 'No new code' work with the current exe. WAVE64_LOWER changes the translator source: the shader cache is rebuilt.",
+ "options": [
+  {
+   "id": "wave64_lower",
+   "tab": "performance",
+   "group": "advanced",
+   "suggested_group": "advanced",
+   "hardware": "any",
+   "label": "Light the water and other wave64 shaders",
+   "help": "What it does: the water's tiled light (hashes 5dc3b25986622949, 6f225b641c5b0708) and four other 64-thread compute programs have no wave32 lowering in the plain translation, so their draws are dropped every frame (log: 'no wave32 lowering for this wave64 program'): the water goes dark. This switch translates them in the wave-wide form (one console wave = two host waves exchanging through shared memory and group barriers), only for the shaders it names and only where the plain form failed; every shader that translates today is byte-identical. Choices: off; the two water shaders; every wave64 program with a 64-thread group that fails (adds 926c46bab3b86bd6 submerged water and a10179ab7eda0dc3 water portals). The decal defrag 02384a60fda6f2d0 and 6b82bc7d22016cb5 (groups of 128 and 1024 threads) still do not translate. Gain: image (water light, in tiles). Cost: the code's own note says about 15 ms of GPU a frame for the water pair and 'dark blocks are possible' (VIctory-NVIDIA 35c1560); not measured on this PC. Risk: medium; the wave-wide form puts about 150 group barriers in each program, and a barrier a thread never reaches hangs the card until Windows resets it (the translator only widens branches the whole 64-thread group takes together). Changes the translator: the shader cache is rebuilt (run the warm-up again). Use when: the water is black and the GPU has room (CARD IDLE in F3).",
+   "kind": "choice",
+   "name": "VICTORY_WAVE64_LOWER",
+   "default": "",
+   "values": [
+    {
+     "value": "",
+     "label": "Off (default)"
+    },
+    {
+     "value": "5dc3b25986622949,6f225b641c5b0708",
+     "label": "Water light only"
+    },
+    {
+     "value": "1",
+     "label": "Every 64-thread wave64 program that failed"
+    }
+   ],
+   "presets": {
+    "low": "",
+    "medium": "",
+    "high": "5dc3b25986622949,6f225b641c5b0708",
+    "very_high": "5dc3b25986622949,6f225b641c5b0708"
+   },
+   "effect": "quality",
+   "risk": "experimental",
+   "level": "advanced",
+   "requires": "",
+   "shader_cache": true
+  },
+  {
+   "id": "commit_critical_mb",
+   "tab": "performance",
+   "group": "advanced",
+   "suggested_group": "advanced",
+   "hardware": "any",
+   "label": "Commit headroom that throttles textures (MB)",
+   "help": "What it does: below this much commit left (Windows 'left to commit'), texture prefetch is held to 16 MB a frame and uploads stop under 512 MB. Default 1536. Measured on this PC in the boat scene: the log's 'left to commit' was under 1536 MB in 139 of 452 five-second blocks (lowest 303 MB), so clothes and other surfaces waited black. The real fix is a larger Windows page file (commit limit); this switch only moves the line (0: only a failed allocation throttles). Gain: textures arrive sooner. Risk: medium-high: too low a value lets the game run out of commit and close with an out-of-memory error. Use when: the F3 shows black clothes and the log's 'left to commit' is below 1536. Not measured.",
+   "kind": "number",
+   "name": "VICTORY_COMMIT_CRITICAL_MB",
+   "default": "",
+   "min": 0,
+   "max": 1536,
+   "step": 128,
+   "presets": {
+    "low": "",
+    "medium": "",
+    "high": ""
+   },
+   "effect": "quality",
+   "risk": "experimental",
+   "level": "advanced",
+   "requires": "",
+   "shader_cache": false
+  },
+  {
+   "id": "prefetch_critical_mb",
+   "tab": "performance",
+   "group": "advanced",
+   "suggested_group": "advanced",
+   "hardware": "any",
+   "label": "Texture MB a frame when commit is critical",
+   "help": "What it does: the most texture data uploaded a frame while commit headroom is under VICTORY_COMMIT_CRITICAL_MB. Default 16 (at 10 fps that is 160 MB/s for the whole scene). Gain: black surfaces fill faster. Risk: medium (commit runs out sooner); use with a larger page file. Not measured.",
+   "kind": "number",
+   "name": "VICTORY_PREFETCH_CRITICAL_MB",
+   "default": "",
+   "min": 4,
+   "max": 256,
+   "step": 4,
+   "presets": {
+    "low": "",
+    "medium": "",
+    "high": ""
+   },
+   "effect": "quality",
+   "risk": "experimental",
+   "level": "advanced",
+   "requires": "",
+   "shader_cache": false
+  },
+  {
+   "id": "prefetch_pressure_mb",
+   "tab": "performance",
+   "group": "advanced",
+   "suggested_group": "advanced",
+   "hardware": "any",
+   "label": "Texture MB a frame under memory pressure",
+   "help": "What it does: the most texture data uploaded a frame under the milder memory pressure (free RAM or commit low, or staging over 1 GiB on a 32 GB PC). Default 64. Gain: black surfaces fill faster. Risk: low-medium. Not measured.",
+   "kind": "number",
+   "name": "VICTORY_PREFETCH_PRESSURE_MB",
+   "default": "",
+   "min": 16,
+   "max": 512,
+   "step": 16,
+   "presets": {
+    "low": "",
+    "medium": "",
+    "high": ""
+   },
+   "effect": "quality",
+   "risk": "experimental",
+   "level": "advanced",
+   "requires": "",
+   "shader_cache": false
+  },
+  {
+   "id": "state_dedup",
+   "tab": "performance",
+   "group": "cpu",
+   "suggested_group": "cpu",
+   "hardware": "any",
+   "label": "Skip repeated viewport/topology calls",
+   "help": "What it does: in the translated stream of a list, a call that sets the topology, stencil reference, depth bounds, viewports, scissors or blend factor to the value it already has, with nothing in between that could have changed it (only state calls and plain draws and dispatches), is not made. Anything else (indirect calls, copies, targets, resets, waits) forgets what was set. Needs 'Thin lists'. Gain: fewer driver calls out of the ~29,000 list calls a frame (the translating threads are 53% of the CPU); the log line 'calls that set the topology...' counts them even with this off. Estimated 1-3% of the translation CPU: a guess. Risk: low-medium: a wrong skip would show as a wrong viewport or a cut-off picture. Off if the picture changes. Not measured.",
+   "kind": "toggle",
+   "name": "VICTORY_STATE_DEDUP",
+   "default": "0",
+   "values": [
+    {
+     "value": "0",
+     "label": "Off (default)"
+    },
+    {
+     "value": "1",
+     "label": "On (experimental)"
+    }
+   ],
+   "presets": {
+    "low": "0",
+    "medium": "0",
+    "high": "0"
+   },
+   "effect": "cpu",
+   "risk": "experimental",
+   "level": "advanced",
+   "requires": "",
+   "shader_cache": false
+  },
+  {
+   "id": "mem_tags",
+   "tab": "performance",
+   "group": "cpu",
+   "suggested_group": "cpu",
+   "hardware": "any",
+   "label": "Log memory by kind of region",
+   "help": "What it does: once a minute adds one log line: committed memory split into private, private write-combined, mapped views and images, with the 12 largest runs and their addresses (VirtualQuery over this process; nothing is allocated differently). Gain: shows how much of the ~19 GB commit is write-combined (host upload heaps, the 7.8 GB of buffers) and which runs are largest, so a cut can be aimed. Risk: none for the picture; the walk takes a few ms a minute. Needs the play build with the log on. Use when: planning how to lower the commit.",
+   "kind": "toggle",
+   "name": "VICTORY_MEM_TAGS",
+   "default": "0",
+   "values": [
+    {
+     "value": "0",
+     "label": "Off (default)"
+    },
+    {
+     "value": "1",
+     "label": "On (experimental)"
+    }
+   ],
+   "presets": {
+    "low": "0",
+    "medium": "0",
+    "high": "0"
+   },
+   "effect": "stability",
+   "risk": "experimental",
+   "level": "advanced",
+   "requires": "",
+   "shader_cache": false
+  },
+  {
+   "id": "thin_threads_t",
+   "tab": "performance",
+   "group": "cpu",
+   "suggested_group": "cpu",
+   "hardware": "any",
+   "label": "Translating threads (try 3)",
+   "help": "No new code (also in options.json). The i5-9400F has 6 cores and no Hyper-Threading; the emulator opens 4 translating + 3 under + 3 view + 3 pipeline workers + relay/late/DStorage threads at high priority. Try 3, one variable per round; compare ms/frame and 'preparing'. Gain: fewer context switches, maybe; may also lose parallelism. Risk: low. Not measured.",
+   "kind": "number",
+   "name": "VICTORY_THIN_THREADS",
+   "default": "",
+   "min": 1,
+   "max": 6,
+   "step": 1,
+   "presets": {
+    "low": "",
+    "medium": "",
+    "high": ""
+   },
+   "effect": "cpu",
+   "risk": "needs-test",
+   "level": "advanced",
+   "requires": "",
+   "shader_cache": false
+  },
+  {
+   "id": "under_threads_t",
+   "tab": "performance",
+   "group": "cpu",
+   "suggested_group": "cpu",
+   "hardware": "any",
+   "label": "Under threads (try 2)",
+   "help": "No new code (also in options.json). Helper threads of the write-watch scan. Try 2. Risk: low. Not measured.",
+   "kind": "number",
+   "name": "VICTORY_UNDER_THREADS",
+   "default": "",
+   "min": 1,
+   "max": 6,
+   "step": 1,
+   "presets": {
+    "low": "",
+    "medium": "",
+    "high": ""
+   },
+   "effect": "cpu",
+   "risk": "needs-test",
+   "level": "advanced",
+   "requires": "",
+   "shader_cache": false
+  },
+  {
+   "id": "view_threads_t",
+   "tab": "performance",
+   "group": "cpu",
+   "suggested_group": "cpu",
+   "hardware": "any",
+   "label": "View threads (try 2)",
+   "help": "No new code (also in options.json). Threads that make host views. Try 2. Risk: low. Not measured.",
+   "kind": "number",
+   "name": "VICTORY_VIEW_THREADS",
+   "default": "",
+   "min": 1,
+   "max": 6,
+   "step": 1,
+   "presets": {
+    "low": "",
+    "medium": "",
+    "high": ""
+   },
+   "effect": "cpu",
+   "risk": "needs-test",
+   "level": "advanced",
+   "requires": "",
+   "shader_cache": false
+  },
+  {
+   "id": "dstorage_workers_t",
+   "tab": "performance",
+   "group": "cpu",
+   "suggested_group": "cpu",
+   "hardware": "any",
+   "label": "DirectStorage workers (try 3)",
+   "help": "No new code (also in options-extra.json). Decoding workers default to the core count (6) at normal priority, fighting the frame threads; fewer workers load textures more slowly (clothes may stay black longer): watch both. Try 3 with VICTORY_DSTORAGE_PRIORITY=-1. Risk: low-medium. Not measured.",
+   "kind": "number",
+   "name": "VICTORY_DSTORAGE_WORKERS",
+   "default": "",
+   "min": 1,
+   "max": 16,
+   "step": 1,
+   "presets": {
+    "low": "",
+    "medium": "",
+    "high": ""
+   },
+   "effect": "cpu",
+   "risk": "needs-test",
+   "level": "advanced",
+   "requires": "",
+   "shader_cache": false
+  },
+  {
+   "id": "keep_freed_t",
+   "tab": "performance",
+   "group": "cpu",
+   "suggested_group": "cpu",
+   "hardware": "any",
+   "label": "Keep freed scratch memory (try 0)",
+   "help": "No new code. Default on: freed list scratch chunks are kept for reuse. 0 gives them back to Windows. Aim: lower commit (1523 lists alive hold 154 MB). Gain: some commit. Risk: low (more allocations). Not measured.",
+   "kind": "choice",
+   "name": "VICTORY_KEEP_FREED",
+   "default": "",
+   "values": [
+    {
+     "value": "",
+     "label": "Default (kept)"
+    },
+    {
+     "value": "0",
+     "label": "0: give back"
+    }
+   ],
+   "presets": {
+    "low": "",
+    "medium": "",
+    "high": ""
+   },
+   "effect": "memory",
+   "risk": "needs-test",
+   "level": "advanced",
+   "requires": "",
+   "shader_cache": false
+  },
+  {
+   "id": "inplace_t",
+   "tab": "performance",
+   "group": "cpu",
+   "suggested_group": "cpu",
+   "hardware": "any",
+   "label": "Title memory in place (level 1)",
+   "help": "No new code (also in options-loop.json). Level 1 maps parts of the title's memory in place instead of copying; never tested on this PC. Pair with VICTORY_INPLACE_MB=2048 (default 4096; opening locks pages into the PC's memory). Aim: lower commit and copy time. Risk: medium: a GPU that reads PC memory over PCIe (PORT_CONSTANTS made the GPU worse on this PC). Not measured.",
+   "kind": "choice",
+   "name": "VICTORY_INPLACE",
+   "default": "",
+   "values": [
+    {
+     "value": "",
+     "label": "Off (default)"
+    },
+    {
+     "value": "1",
+     "label": "1 (try)"
+    }
+   ],
+   "presets": {
+    "low": "",
+    "medium": "",
+    "high": ""
+   },
+   "effect": "memory",
+   "risk": "needs-test",
+   "level": "advanced",
+   "requires": "",
+   "shader_cache": false
+  },
+  {
+   "id": "inplace_mb_t",
+   "tab": "performance",
+   "group": "cpu",
+   "suggested_group": "cpu",
+   "hardware": "any",
+   "label": "In-place limit (MB; try 2048)",
+   "help": "No new code. The most title memory in place at once, default 4096. Use 2048 with VICTORY_INPLACE=1. Risk: see INPLACE. Not measured.",
+   "kind": "number",
+   "name": "VICTORY_INPLACE_MB",
+   "default": "",
+   "min": 256,
+   "max": 8192,
+   "step": 256,
+   "presets": {
+    "low": "",
+    "medium": "",
+    "high": ""
+   },
+   "effect": "memory",
+   "risk": "needs-test",
+   "level": "advanced",
+   "requires": "",
+   "shader_cache": false
+  },
+  {
+   "id": "barrier_test_t",
+   "tab": "performance",
+   "group": "cpu",
+   "suggested_group": "cpu",
+   "hardware": "any",
+   "label": "Timing test: no UAV waits",
+   "help": "MEASUREMENT ONLY, no new code. 'groups' makes the title's ~850 barrier groups a frame record no wait for earlier shader writes; 'indirect' drops the two waits of the indirect pass; 'both' does both. The picture may be wrong (a shader can read what another has not finished). Run once in the boat scene and compare ms/frame and CARD IDLE: the difference is what those waits cost. Never leave on.",
+   "kind": "choice",
+   "name": "VICTORY_BARRIER_TEST",
+   "default": "",
+   "values": [
+    {
+     "value": "",
+     "label": "Off (default)"
+    },
+    {
+     "value": "groups",
+     "label": "groups (test)"
+    },
+    {
+     "value": "indirect",
+     "label": "indirect (test)"
+    },
+    {
+     "value": "both",
+     "label": "both (test)"
+    }
+   ],
+   "presets": {
+    "low": "",
+    "medium": "",
+    "high": ""
+   },
+   "effect": "stability",
+   "risk": "experimental",
+   "level": "advanced",
+   "requires": "",
+   "shader_cache": false
+  }
+ ]
+}

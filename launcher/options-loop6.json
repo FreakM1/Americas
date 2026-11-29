@@ -1,0 +1,95 @@
+{
+ "version": 1,
+ "note": "Options of the sixth loop (docs-loop6.md). Same schema as options-loop5.json. Defaults off. The launcher must load this file (Freak-Launcher.ps1 is not edited here). All need a rebuilt freak-play.exe (the code is not in bin\\ yet). None changes the shader cache. The first one is the only one that changes what the translating threads do; the second only measures; the third only limits how many threads translate at once.",
+ "options": [
+  {
+   "id": "root_dedup",
+   "tab": "performance",
+   "group": "advanced",
+   "suggested_group": "advanced",
+   "hardware": "any",
+   "label": "Leave out list calls that set the same root argument again",
+   "help": "What it does: with VICTORY_THIN=1, a list call that sets a descriptor table, a root constant, root constants, a root view, the pipeline, the index buffer or the vertex buffers to exactly what the call right before it on the same place set is not made (the draw state is the same at every draw; a test checks that on 400 random streams). Gain: about 0.2 us a call left out of the 55,000 calls a frame; a few ms of CPU if a third of them repeat; not measured. The log line 'calls that set a root argument ... left out' says how many repeat, with the option on or off if the profile is on. Risk: low (it is a filter on the translating thread; heaps and draws are never left out). Needs the rebuilt freak-play.exe (loop 6 code).",
+   "kind": "toggle",
+   "name": "VICTORY_ROOT_DEDUP",
+   "default": "",
+   "values": [
+    {
+     "value": "",
+     "label": "Off (default)"
+    },
+    {
+     "value": "1",
+     "label": "On"
+    }
+   ],
+   "presets": {
+    "low": "",
+    "medium": "",
+    "high": ""
+   },
+   "effect": "cpu",
+   "risk": "safe",
+   "level": "advanced",
+   "requires": "",
+   "shader_cache": false
+  },
+  {
+   "id": "thin_profile",
+   "tab": "performance",
+   "group": "advanced",
+   "suggested_group": "advanced",
+   "hardware": "any",
+   "label": "Time the phases of a translated draw (log)",
+   "help": "What it does: the log gets, per frame, the time all threads spend in the phases of a draw (bind, early textures, tables, constant buffers, root views, vertex and index buffers, targets, the host call) and how many constant buffers were copied by size. Gain: none; it tells where the 6.5 us a list call goes. Cost: two clock reads per phase while on (some 5 percent of the translating time), nothing while off. Risk: none. Use it with VICTORY_THIN_OPS=1 for one round at the pier. Needs the rebuilt freak-play.exe (loop 6 code).",
+   "kind": "toggle",
+   "name": "VICTORY_THIN_PROFILE",
+   "default": "",
+   "values": [
+    {
+     "value": "",
+     "label": "Off (default)"
+    },
+    {
+     "value": "1",
+     "label": "On"
+    }
+   ],
+   "presets": {
+    "low": "",
+    "medium": "",
+    "high": ""
+   },
+   "effect": "stability",
+   "risk": "safe",
+   "level": "advanced",
+   "requires": "",
+   "shader_cache": false
+  },
+  {
+   "id": "thin_active",
+   "tab": "performance",
+   "group": "cpu",
+   "suggested_group": "cpu",
+   "hardware": "any",
+   "label": "Translating threads that may run at once (try 3)",
+   "help": "What it does: VICTORY_THIN_THREADS threads are started and wait for work; with this set, no more than this many translate a stream at the same time (the others sleep until one finishes). Use it to try 3 working beside the title's 5 recording threads on 6 cores without changing how many threads exist. Empty: all that were started may run (as before). Gain: fewer context switches and less lock contention if the cores are the limit; may lose speed if translation then lags behind the title ('lists finished translating ... after the title closed them' in the log says). Risk: low. Not measured. Needs the rebuilt freak-play.exe (loop 6 code).",
+   "kind": "number",
+   "name": "VICTORY_THIN_ACTIVE",
+   "default": "",
+   "min": 1,
+   "max": 6,
+   "step": 1,
+   "presets": {
+    "low": "",
+    "medium": "",
+    "high": ""
+   },
+   "effect": "cpu",
+   "risk": "needs-test",
+   "level": "advanced",
+   "requires": "",
+   "shader_cache": false
+  }
+ ]
+}

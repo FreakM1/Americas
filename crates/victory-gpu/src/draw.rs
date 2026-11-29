@@ -958,6 +958,69 @@ pub(crate) static HEAP_TEXTURES_QUEUE: [AtomicU64; 5] = [const { AtomicU64::new(
 pub(crate) static HEAP_TEXTURES_PARTLY: [AtomicU64; 3] = [const { AtomicU64::new(0) }; 3];
 static DROPPED: AtomicU64 = AtomicU64::new(0);
 
+/// Loop 4, `VICTORY_DROP_WHY=1` (off by default: nothing is counted): the draws and
+/// dispatches in [`DROPPED`] by reason (the panel's last detail line): 0 a stage of the
+/// ray-tracing builder while it is off, 1 left out on purpose (ray-tracing resolve and
+/// activation shaders without the builder, `VICTORY_LEAVE_OUT`), 2 host pipeline still being
+/// made, 3 pipeline refused (a shader that does not translate), 4 other (could not bind, no
+/// index buffer, wrong kind of pipeline).
+pub(crate) static DROP_WHY: [AtomicU64; 5] = [const { AtomicU64::new(0) }; 5];
+
+/// Whether the drops are counted by reason (`VICTORY_DROP_WHY=1`).
+pub(crate) fn drop_why() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("VICTORY_DROP_WHY").is_some_and(|v| v == "1"))
+}
+
+/// Counts a drop of `pipeline` by reason (`kind` of [`DROP_WHY`], or `None` to ask the
+/// pipeline).
+fn count_drop(pipeline: usize, kind: Option<usize>) {
+    if !drop_why() {
+        return;
+    }
+    let kind = kind.unwrap_or_else(|| crate::pipeline::drop_kind(pipeline as This));
+    DROP_WHY[kind.min(4)].fetch_add(1, Ordering::Relaxed);
+}
+
+/// Loop 5, `VICTORY_WATCH_SHADERS=1` (the four FSR 4 passes of the title) or `=<hash>,<hash>..`
+/// (16 hex digits, up to four; off by default: nothing is checked): the dispatches of the
+/// named shaders that ran on the host, one place each, for the F3 detail page. Tells
+/// whether a shader the upscaler lever should have left out still runs (the page shows the
+/// first four digits of each hash and its dispatches per frame).
+pub(crate) static WATCHED: [AtomicU64; 5] = [const { AtomicU64::new(0) }; 5];
+
+/// The hashes `value` of `VICTORY_WATCH_SHADERS` names: `1` is the four FSR 4 passes, else up
+/// to four hashes of 16 hex digits (lowercase), others left out.
+fn parse_watched(value: &str) -> Vec<String> {
+    const FSR4: &str = "8cbd7f5b9ce7530c,8b437ab61d8008fe,47d8c225abfcb246,528278df1274cb33";
+    let value = if value.trim() == "1" { FSR4 } else { value };
+    value
+        .split(',')
+        .map(|h| h.trim().to_ascii_lowercase())
+        .filter(|h| h.len() == 16 && h.bytes().all(|b| b.is_ascii_hexdigit()))
+        .take(4)
+        .collect()
+}
+
+/// The hashes watched, lowercase, if `VICTORY_WATCH_SHADERS` names any.
+pub(crate) fn watched_names() -> Option<&'static [String]> {
+    static NAMES: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
+    let names = NAMES.get_or_init(|| parse_watched(&std::env::var("VICTORY_WATCH_SHADERS").unwrap_or_default()));
+    (!names.is_empty()).then_some(&names[..])
+}
+
+/// Counts a dispatch of `p` if one of its stages is a watched shader.
+fn count_watched(p: &crate::pipeline::host::HostPipeline) {
+    let Some(names) = watched_names() else {
+        return;
+    };
+    for stage in &p.stages {
+        if let Some(k) = names.iter().position(|n| *n == stage.shader.hash) {
+            WATCHED[k].fetch_add(1, Ordering::Relaxed);
+        }
+    }
+}
+
 /// Marks the last traced draw as not run on the host.
 #[cfg(feature = "diagnostics")]
 fn dropped(pipeline: usize) {
@@ -1027,6 +1090,13 @@ fn set(roots: &mut Vec<Root>, slot: u32, root: Root) {
 /// The pass over the buffer views of `heap` that shaders pick by index
 /// ([`State::heap_buffers`]): their host slots are made, and the host copies
 /// they show are to be refreshed.
+/// Whether the pass over textures picked by index reads a slot's view once
+/// for its turn (`VICTORY_VIEW_ONCE=1`; off: each look reads it again).
+fn view_once() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| crate::switch::on("VICTORY_VIEW_ONCE"))
+}
+
 fn heap_buffer_pass(heap: &crate::descriptor::Heap, host: &crate::descriptor::host::HostHeap, frame: u64) -> Vec<crate::host::aside::Refresh> {
     let started = std::time::Instant::now();
     // Per host heap: the host copy and range each slot's buffer view
@@ -1630,6 +1700,7 @@ impl State {
         }
         let l = &list.list;
         // Vertex buffers the input layout reads.
+        let vertex_index = crate::loop6::span(crate::loop6::Phase::VertexIndex);
         let mut views = [D3D12_VERTEX_BUFFER_VIEW::default(); 32];
         let mut count = 0;
         for (slot, (view, &v)) in views.iter_mut().zip(&self.vertex).enumerate() {
@@ -1689,6 +1760,8 @@ impl State {
                 unsafe { l.IASetIndexBuffer(Some(&view)) };
             }
         }
+        drop(vertex_index);
+        let _targets = crate::loop6::span(crate::loop6::Phase::Targets);
         const RENDER_TARGET: u32 = 0x4;
         // A view that writes neither plane keeps the depth texture readable:
         // the depth read state, together with the shader read states if this
@@ -1751,9 +1824,14 @@ impl State {
     /// False if the draw or dispatch must not run: a root SRV it reads
     /// could not be given a view.
     pub(crate) fn bind(&mut self, list: &HostList, p: &HostPipeline, compute: bool) -> bool {
+        // (`VICTORY_THIN_PROFILE`: the time of each phase of the draw path; nothing otherwise.)
+        let _bind = crate::loop6::span(crate::loop6::Phase::Bind);
         let l = &list.list;
         // Textures picked by index, before anything asks for them.
-        self.early_textures(list, p, compute);
+        {
+            let _early = crate::loop6::span(crate::loop6::Phase::EarlyTextures);
+            self.early_textures(list, p, compute);
+        }
         if crate::host::walls_trace() {
             self.walls_census(p, compute);
         }
@@ -1845,7 +1923,10 @@ impl State {
             if t.stores && crate::picked::on() && crate::picked::picks(&stage.shader, &t.picks) {
                 crate::picked::runs_in(list);
             }
-            let made = self.tables(list, &t.tables, compute);
+            let made = {
+                let _tables = crate::loop6::span(crate::loop6::Phase::Tables);
+                self.tables(list, &t.tables, compute)
+            };
             STORES.set(true);
             if made.iter().any(|m| m.1 == u32::MAX) {
                 once!("a draw whose descriptor table found no free slots is dropped");
@@ -1917,6 +1998,7 @@ impl State {
                     }
                 }
             }
+            let _root_views = crate::loop6::span(crate::loop6::Phase::RootViews);
             for (views, srv) in [(&stage.root_cbvs, false), (&stage.root_srvs, true)] {
                 for &(slot, param) in views {
                     if srv && slot == victory_shader::emit::SLOT_MEMORY {
@@ -3000,7 +3082,15 @@ impl State {
             }
             let mut partly = None;
             let mut there = None;
-            if let Some(View::Placed(false, resource, desc)) = heap.handle(index).and_then(crate::descriptor::view) {
+            // The view the slot holds at the start of its turn
+            // (`VICTORY_VIEW_ONCE=1`, VIctory-NVIDIA 13dca45): read once, under
+            // the views table's read lock, and used by the looks below that
+            // asked the table again (other threads waited 86-383 ms per 5 s of
+            // a cutscene for it). Off: each look reads it, as before.
+            let once = view_once();
+            let held = if once { heap.handle(index).and_then(crate::descriptor::view) } else { None };
+            let viewed = || if once { held.clone() } else { heap.handle(index).and_then(crate::descriptor::view) };
+            if let Some(View::Placed(false, resource, desc)) = viewed() {
                 let address = u64::from(desc[10]) | u64::from(desc[11]) << 32;
                 let first = crate::resource::first_mip(&desc);
                 let len = crate::resource::placed_bytes_from(&resource, first).unwrap_or(1);
@@ -3030,7 +3120,7 @@ impl State {
             // host's own contents: nothing to bring up to date, and this
             // pass is no use of it (its host copy is made when something
             // uses it, and its slots then: `descriptor::make_waiting`).
-            if let Some(View::Shader(object, _)) = heap.handle(index).and_then(crate::descriptor::view)
+            if let Some(View::Shader(object, _)) = viewed()
                 && crate::resource::buffer_bytes(object as This).is_none()
                 && !crate::resource::title_fills(object as This)
             {
@@ -3106,7 +3196,11 @@ impl State {
                 }
             } else {
                 let view = heap.handle(index).and_then(|handle| {
-                    if shows_other || late { crate::descriptor::view(handle) } else { host.mirror(index, handle, true) }
+                    if shows_other || late {
+                        if once { held.clone() } else { crate::descriptor::view(handle) }
+                    } else {
+                        host.mirror(index, handle, true)
+                    }
                 });
                 (view, None)
             };
@@ -3371,6 +3465,7 @@ impl State {
         // The ray-tracing structure builder's stages run all or none.
         if crate::pipeline::is_builder(self.pipeline as This) && !crate::pipeline::builder_runs() {
             DROPPED.fetch_add(1, Ordering::Relaxed);
+            count_drop(self.pipeline, Some(0));
             crate::pipeline::sun_note(self.pipeline as This, "dropped: builder off");
             #[cfg(feature = "diagnostics")]
             {
@@ -3385,6 +3480,7 @@ impl State {
                 "a dispatch without a host pipeline dropped"
             );
             DROPPED.fetch_add(1, Ordering::Relaxed);
+            count_drop(self.pipeline, None);
             crate::pipeline::sun_note(self.pipeline as This, "dropped: no host pipeline");
             #[cfg(feature = "diagnostics")]
             {
@@ -3399,6 +3495,7 @@ impl State {
         }
         if !self.bind(list, p, true) {
             DROPPED.fetch_add(1, Ordering::Relaxed);
+            count_drop(self.pipeline, Some(4));
             crate::pipeline::sun_note(self.pipeline as This, "dropped: could not bind");
             // A stage of the structure builder that cannot be bound is a
             // dropped stage: the others stop too.
@@ -3407,6 +3504,7 @@ impl State {
             }
             return;
         }
+        count_watched(p);
         #[cfg(feature = "diagnostics")]
         list.note_op(|| self.op_text(format!("dispatch {x}x{y}x{z}"), true));
         #[cfg(feature = "diagnostics")]
@@ -3448,10 +3546,29 @@ impl State {
     /// The stand-in for the indirect light after a dispatch of `p`
     /// (`crate::ambient`). Whether it recorded anything.
     fn ambient(&self, list: &HostList, p: &HostPipeline, role: crate::ambient::Role) -> bool {
-        use crate::ambient::{AIR, DEPTH, LIGHT, RADIANCE, Role, Views};
+        use crate::ambient::{AIR, DEPTH, LIGHT, MISS_DEPTH, MISS_LIGHT, MissNote, RADIANCE, Role, Views};
         let Some(t) = p.stages.first().map(|s| s.translated()) else {
             return false;
         };
+        // Which surfaces the miss program's rays are of (its first root
+        // constant): water's reflections are left as they are (the depth
+        // here is of what lies under it).
+        let layer = match role {
+            Role::Miss => t
+                .used
+                .iter()
+                .find(|u| u.root == RootType::Constants)
+                .and_then(|u| match self.roots_ref(true).get(usize::from(u.slot)) {
+                    Some(Root::Constants(c)) => c.first().copied(),
+                    _ => None,
+                })
+                .unwrap_or(u32::MAX),
+            _ => 0,
+        };
+        if role == Role::Miss && !matches!(layer, crate::ambient::MISS_OPAQUE | crate::ambient::MISS_ALPHA) {
+            crate::ambient::note_miss(MissNote::Water);
+            return false;
+        }
         let Some(heap) = (self.heaps[0] != 0).then(|| crate::descriptor::heap(self.heaps[0] as This).host()).flatten()
         else {
             return false;
@@ -3480,29 +3597,63 @@ impl State {
             Role::Resolve => LIGHT,
             Role::Radiance => RADIANCE,
             Role::Air => AIR,
+            Role::Miss => MISS_LIGHT,
         };
         let image = entry(ResourceType::Uav, at);
         let depth = match role {
             Role::Resolve => entry(ResourceType::Srv, DEPTH),
+            Role::Miss => entry(ResourceType::Srv, MISS_DEPTH),
             Role::Radiance | Role::Air => image,
         };
         let (Some((of, image)), Some((seen, depth))) = (image, depth) else {
             once!(?role, "no stand-in for the indirect light: other tables");
+            if role == Role::Miss {
+                crate::ambient::note_miss(MissNote::NotReady);
+            }
             return false;
         };
         // (R32_UINT holding R9G9B9E5; R11G11B10_FLOAT.)
         let format = if role == Role::Resolve { 42 } else { 26 };
         let volume = of.Dimension == D3D12_RESOURCE_DIMENSION_TEXTURE3D;
-        if of.Format.0 != format || (seen.Width, seen.Height) != (of.Width, of.Height) || volume != (role == Role::Air) {
+        // The miss program's image is of half the picture's size, its depth
+        // (32-bit) of the whole.
+        let sizes = match role {
+            Role::Miss => {
+                use windows::Win32::Graphics::Dxgi::Common::{
+                    DXGI_FORMAT_D32_FLOAT, DXGI_FORMAT_D32_FLOAT_S8X24_UINT, DXGI_FORMAT_R32_FLOAT,
+                    DXGI_FORMAT_R32_TYPELESS, DXGI_FORMAT_R32G8X24_TYPELESS,
+                };
+                matches!(
+                    seen.Format,
+                    DXGI_FORMAT_R32_TYPELESS
+                        | DXGI_FORMAT_R32_FLOAT
+                        | DXGI_FORMAT_D32_FLOAT
+                        | DXGI_FORMAT_R32G8X24_TYPELESS
+                        | DXGI_FORMAT_D32_FLOAT_S8X24_UINT
+                ) && seen.Width >= of.Width
+                    && seen.Height >= of.Height
+                    && seen.Width <= of.Width * 4
+            }
+            _ => (seen.Width, seen.Height) == (of.Width, of.Height),
+        };
+        if of.Format.0 != format || !sizes || volume != (role == Role::Air) {
             once!(?role, format = of.Format.0, "no stand-in for the indirect light: another image");
+            if role == Role::Miss {
+                crate::ambient::note_miss(MissNote::NotReady);
+            }
             return false;
         }
-        crate::ambient::after(list, role, &Views {
+        let ran = crate::ambient::after(list, role, &Views {
             image,
             depth,
             size: [of.Width as u32, of.Height],
             slices: u32::from(of.DepthOrArraySize),
-        })
+            depth_size: [seen.Width as u32, seen.Height],
+        });
+        if ran && role == Role::Miss {
+            crate::ambient::note_miss(MissNote::Ran(layer));
+        }
+        ran
     }
 
     /// What a draw or dispatch runs, for the device-removed report
@@ -3790,6 +3941,7 @@ impl State {
             };
         if !ran {
             DROPPED.fetch_add(1, Ordering::Relaxed);
+            count_drop(self.pipeline, None);
             #[cfg(feature = "diagnostics")]
             dropped(self.pipeline);
         }
@@ -4271,6 +4423,7 @@ impl State {
                 let used = group.entry(k);
                 match crate::descriptor::view(table + u64::from(k) * 32) {
                     Some(View::Constant(address, size)) => {
+                        let _cbv = crate::loop6::span(crate::loop6::Phase::CbvCopies);
                         // Renderer port 5: title memory in place is the
                         // card's to read where it is; nothing is copied.
                         if crate::port_cbv::in_place_on() {
@@ -4292,6 +4445,7 @@ impl State {
                         let slot = (std::ptr::from_ref(heap) as usize, index);
                         list.defer_constants(to, address as *const u8, size as usize, slot);
                         host.constant_at(index, &buffer, gpu, size);
+                        crate::loop6::cbv_copied(size);
                     }
                     Some(view) => {
                         host.make_at(index, &view);
@@ -4420,6 +4574,7 @@ impl State {
             };
             #[cfg(feature = "diagnostics")]
             list.note_op(|| self.op_text(format!("draw {count}x{instances}"), false));
+            let _host = crate::loop6::span(crate::loop6::Phase::HostCall);
             // SAFETY: an open list with everything set.
             unsafe {
                 list.list
@@ -4430,6 +4585,7 @@ impl State {
         }
         if !ran {
             DROPPED.fetch_add(1, Ordering::Relaxed);
+            count_drop(self.pipeline, None);
             #[cfg(feature = "diagnostics")]
             dropped(self.pipeline);
         }
@@ -4527,6 +4683,7 @@ impl State {
         if ran {
             #[cfg(feature = "diagnostics")]
             list.note_op(|| self.op_text(format!("indexed {indices}x{instances}"), false));
+            let _host = crate::loop6::span(crate::loop6::Phase::HostCall);
             // SAFETY: an open list with everything set.
             unsafe {
                 list.list
@@ -4537,6 +4694,7 @@ impl State {
         }
         if !ran {
             DROPPED.fetch_add(1, Ordering::Relaxed);
+            count_drop(self.pipeline, None);
             #[cfg(feature = "diagnostics")]
             dropped(self.pipeline);
         }
@@ -4831,6 +4989,18 @@ impl State {
             self.buffers_written();
         } else {
             self.drew(Some(p));
+        }
+        // The stand-in for reflections after the program that gives rays
+        // that found nothing the sky (`crate::ambient`, `Role::Miss`); here
+        // an indirect dispatch runs at once (no run held back to join).
+        if kind == DISPATCH
+            && let Some(role @ crate::ambient::Role::Miss) = p.stages.first().and_then(|s| s.shader.ambient)
+            && crate::ambient::on()
+        {
+            if self.ambient(list, p, role) {
+                self.host_pipeline = 0;
+                self.host_roots[1] = 0;
+            }
         }
         // The scratch buffer stays readable as arguments: the next draw of
         // the window reads it with no barrier, and the next clamp moves it
@@ -5487,6 +5657,16 @@ mod tests {
         assert_eq!(staging_budget_per_frame(Some(20 * GIB)), 384 * MIB);
         assert_eq!(staging_budget_per_frame(Some(24 * GIB)), 384 * MIB);
         assert_eq!(staging_budget_per_frame(Some(32 * GIB)), 384 * MIB);
+    }
+
+    #[test]
+    fn the_watched_shaders_are_the_fsr4_passes_or_a_list_of_hashes() {
+        use super::parse_watched;
+        assert_eq!(parse_watched("1").len(), 4);
+        assert_eq!(parse_watched("1")[0], "8cbd7f5b9ce7530c");
+        assert_eq!(parse_watched("ABCDEF0123456789, nothex, 8cbd7f5b9ce7530c"), ["abcdef0123456789", "8cbd7f5b9ce7530c"]);
+        assert!(parse_watched("").is_empty() && parse_watched("0").is_empty());
+        assert_eq!(parse_watched("1111111111111111,2222222222222222,3333333333333333,4444444444444444,5555555555555555").len(), 4);
     }
 }
 

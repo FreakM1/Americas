@@ -736,3 +736,44 @@ fn the_lanes_past_a_count_of_threads_do_not_run() {
         }
     }
 }
+
+/// `translate_wide` is `translate` for every program the plain forms translate, and gives the
+/// wave-wide form only where `translate` says there is no wave32 lowering. Console shaders are
+/// the title's own and not kept in the repository: with `VICTORY_LOOP3_CORPUS=<folder>` set
+/// (outside the repository; every `*.dxbc` in it is one container) this checks them, and it
+/// says so and passes without it.
+#[test]
+fn the_wide_entry_point_changes_only_what_had_no_lowering() {
+    let Some(dir) = std::env::var_os("VICTORY_LOOP3_CORPUS") else {
+        eprintln!("VICTORY_LOOP3_CORPUS not set; not run");
+        return;
+    };
+    super::set_host_max_wave(32);
+    let mut validator = validator::Validator::load(validator::Validator::default_path().as_deref()).ok();
+    let (mut same, mut lowered_now) = (0, 0);
+    for entry in std::fs::read_dir(dir).expect("corpus folder").flatten() {
+        let path = entry.path();
+        if path.extension().is_none_or(|e| e != "dxbc") {
+            continue;
+        }
+        let bytes = std::fs::read(&path).expect("read");
+        let plain = super::translate(&bytes);
+        let wide = super::translate_wide(&bytes);
+        match (&plain, &wide) {
+            (Ok(a), Ok(b)) => {
+                assert_eq!(a, b, "{}: a program that translates is the same in both", path.display());
+                same += 1;
+            }
+            (Err(e), Ok(b)) => {
+                assert!(super::is_no_wave32_lowering(&e.to_string()), "{}: {e}", path.display());
+                if let Some(v) = validator.as_mut() {
+                    v.validate(&mut b.dxil.clone()).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+                }
+                lowered_now += 1;
+            }
+            (Err(a), Err(b)) => assert_eq!(a, b, "{}", path.display()),
+            (Ok(_), Err(e)) => panic!("{}: wide failed where plain did not: {e}", path.display()),
+        }
+    }
+    eprintln!("{same} the same, {lowered_now} lowered only in the wide form");
+}

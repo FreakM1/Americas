@@ -53,7 +53,14 @@ pub mod port_descriptors;
 pub(crate) mod port_journal;
 #[cfg(windows)]
 mod land;
+#[cfg(windows)]
+mod loop2;
+#[cfg(windows)]
+mod loop6;
+#[cfg(windows)]
+mod memtags;
 pub mod list;
+pub mod menu_settings;
 pub mod object;
 pub mod pipeline;
 #[cfg(windows)]
@@ -104,6 +111,32 @@ mod texback;
 
 #[cfg(windows)]
 pub use host::on_failure;
+
+/// The F1 settings menu is shown (`host/menu.rs`, play and diagnostics builds). While it is, the
+/// title sees no keyboard and no mouse from this PC (`victory-hle`'s `gameinput`; a pad still
+/// works) and the cursor is free.
+pub static SETTINGS_MENU_OPEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+fn mnk_flag() -> &'static std::sync::atomic::AtomicBool {
+    static ON: std::sync::OnceLock<std::sync::atomic::AtomicBool> = std::sync::OnceLock::new();
+    // On unless `VICTORY_MNK=0`; the menu's MOUSE AND KEYBOARD row changes it while the title runs.
+    ON.get_or_init(|| std::sync::atomic::AtomicBool::new(std::env::var_os("VICTORY_MNK").is_none_or(|v| v != "0")))
+}
+
+/// Whether this PC's keyboard and mouse drive the stand-in gamepad (`gameinput`): on unless
+/// `VICTORY_MNK=0` or the menu turned it off.
+pub fn mnk_on() -> bool {
+    mnk_flag().load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// The menu's MOUSE AND KEYBOARD row.
+pub fn set_mnk(on: bool) {
+    mnk_flag().store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Counts the changes the menu's KEY BINDINGS made to `input.ini`: `gameinput` reads the file
+/// again when it moves.
+pub static INPUT_BINDINGS_CHANGED: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 
 /// Whether `switch` is on now, if it is one of those `VICTORY_AB` turns on and
 /// off while the title runs (`ab`).

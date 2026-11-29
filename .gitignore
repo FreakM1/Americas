@@ -101,9 +101,12 @@ Thumbs.db
 # iconicpink-blue mod tools. Download them separately into pc-buttons/mod/
 # (see README-FREAKSHOW.md).
 /pc-buttons/mod/
+# Full mod folder (README, DESIGN, docs, tools, windows, approved): no licence file.
+/iconicpink-blue/
 # Generated from the user's own game files
 /pc-buttons/out/
 /pc-buttons/mirror/
+/pc-buttons/
 
 # --- 3. Build output of every flavour --------------------------------------
 /target*/
@@ -152,3 +155,6 @@ target/
 *.sha256
 *.sqlite
 /.claude/
+
+# Our backups and test captures (personal, not source)
+/backups/

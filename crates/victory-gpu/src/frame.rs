@@ -46,6 +46,24 @@ fn asked() -> Option<Duration> {
     })
 }
 
+/// `VICTORY_FRAME_INTERVAL_US=<n>` (the name the VIctory-NVIDIA repository
+/// uses): frames begin every `n` microseconds whatever interval the title
+/// sets (16667: 60 a second, 8333: 120). Our clock alone: unlike `_MS`, the
+/// title's own rate is not patched to match. `_MS` wins if both are set.
+/// Values outside 1,000..=1,000,000 are ignored. Read once.
+fn asked_us() -> Option<Duration> {
+    static ASKED: std::sync::OnceLock<Option<Duration>> = std::sync::OnceLock::new();
+    *ASKED.get_or_init(|| {
+        let spec = std::env::var("VICTORY_FRAME_INTERVAL_US").ok()?;
+        let us = spec.trim().parse::<u64>().ok().filter(|us| (1_000..=1_000_000).contains(us));
+        match us {
+            Some(us) => tracing::info!(us, "frame interval of ours in place of the title's (VICTORY_FRAME_INTERVAL_US)"),
+            None => tracing::warn!(spec, "VICTORY_FRAME_INTERVAL_US: expected microseconds from 1000 to 1000000; the title's interval kept"),
+        }
+        us.map(Duration::from_micros)
+    })
+}
+
 /// `16.667` → 16,667 us; 0 → zero; negative, more than a second or not a
 /// number → `None`.
 fn parse_ms(spec: &str) -> Option<Duration> {
@@ -81,7 +99,7 @@ pub(crate) extern "system" fn set_interval(
         0 => SIXTIETH,
         us => Duration::from_micros(u64::from(us)),
     };
-    let interval = asked().unwrap_or(asked_by_title);
+    let interval = asked().or_else(asked_us).unwrap_or(asked_by_title);
     tracing::info!(?interval, title = ?asked_by_title, "frame interval");
     // A new interval starts from now, after the last tick handed out.
     let first = LAST

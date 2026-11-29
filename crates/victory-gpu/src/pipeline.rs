@@ -476,6 +476,18 @@ pub(crate) fn host_pipeline<'a>(this: This) -> Option<&'a host::HostPipeline> {
     make::ready(&pipeline(this).host)
 }
 
+/// Loop 4 (`VICTORY_DROP_WHY=1`): the reason a draw or dispatch of `this` was dropped, as a
+/// place of [`crate::draw::DROP_WHY`]: 0 a stage of the ray-tracing builder while it is off
+/// (counted by the caller), 1 left out on purpose (`CS_RaytracingResolve`, ray activation,
+/// the named hashes), 2 pipeline still being made, 3 refused (does not translate), 4 other.
+#[cfg(windows)]
+pub(crate) fn drop_kind(this: This) -> usize {
+    if this.is_null() {
+        return 4;
+    }
+    make::drop_kind(&pipeline(this).host)
+}
+
 /// Host pipelines queued and not made yet.
 #[cfg(windows)]
 pub(crate) fn making() -> u64 {

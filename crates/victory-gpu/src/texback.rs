@@ -125,6 +125,7 @@ impl Target {
 }
 
 /// The readback resources and the allocation the pixels belong to.
+#[derive(Clone)]
 pub(crate) struct Back {
     buffer: ID3D12Resource,
     footprints: Vec<D3D12_PLACED_SUBRESOURCE_FOOTPRINT>,
@@ -197,8 +198,87 @@ pub(crate) fn record(list: &ID3D12GraphicsCommandList, target: Target) -> Option
     Some(Back { buffer, footprints, rows, mips, layout: target.layout, ticket: target.ticket })
 }
 
-/// Once the list has run, tile its texels back into the same title allocation.
+/// Loop 5, `VICTORY_TEXBACK_ASYNC=1` (off by default; the idea is Indy2l's 2d1dc38, written
+/// again here): landing a flight no longer waits for the write watch, tiles and stores the
+/// texels itself; a thread of its own does, and only the newest copy of each allocation (the
+/// title reads the frame before at most, as it would before the console's GPU has run).
+/// Reduces the "copying back" of frames where water maps land (the landing thread waited
+/// 124-416 ms for the lock against a mapping change in the author's runs).
+fn asynchronous() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("VICTORY_TEXBACK_ASYNC").is_some_and(|v| v == "1"))
+}
+
+/// Copies waiting for the thread that writes them, and what it is told by.
+static WAITING: (Mutex<Vec<Back>>, std::sync::Condvar) = (Mutex::new(Vec::new()), std::sync::Condvar::new());
+/// Handed over, written, replaced by a newer copy before they were written, in microseconds
+/// the writer spent writing.
+pub(crate) static ASYNC_STATS: [AtomicU64; 4] = [const { AtomicU64::new(0) }; 4];
+
+/// Once the list has run, tile its texels back into the same title allocation: now, or
+/// ([`asynchronous`]) by the thread that writes them.
 pub(crate) fn land(back: &Back) {
+    if !asynchronous() {
+        land_now(back);
+        return;
+    }
+    static STARTED: std::sync::Once = std::sync::Once::new();
+    let mut spawned = true;
+    STARTED.call_once(|| {
+        spawned = std::thread::Builder::new().name("victory-texback".into()).spawn(writer).is_ok();
+        if spawned {
+            tracing::info!("texture read-backs are written into title memory by a thread of their own (VICTORY_TEXBACK_ASYNC=1)");
+        }
+    });
+    static WORKING: AtomicBool = AtomicBool::new(true);
+    if !spawned {
+        WORKING.store(false, Ordering::Relaxed);
+    }
+    if !WORKING.load(Ordering::Relaxed) {
+        land_now(back);
+        return;
+    }
+    let mut waiting = WAITING.0.lock().unwrap_or_else(|e| e.into_inner());
+    // Only the newest copy of an allocation is written (in the order they came).
+    let at = back.range().0;
+    let before = waiting.len();
+    waiting.retain(|old| old.range().0 != at);
+    ASYNC_STATS[2].fetch_add((before - waiting.len()) as u64, Ordering::Relaxed);
+    waiting.push(back.clone());
+    ASYNC_STATS[0].fetch_add(1, Ordering::Relaxed);
+    drop(waiting);
+    WAITING.1.notify_one();
+}
+
+/// The thread of [`asynchronous`]: writes what waits, oldest first.
+fn writer() {
+    loop {
+        let jobs: Vec<Back> = {
+            let mut waiting = WAITING.0.lock().unwrap_or_else(|e| e.into_inner());
+            while waiting.is_empty() {
+                waiting = WAITING.1.wait(waiting).unwrap_or_else(|e| e.into_inner());
+            }
+            std::mem::take(&mut *waiting)
+        };
+        for job in &jobs {
+            let began = std::time::Instant::now();
+            land_now(job);
+            let n = ASYNC_STATS[1].fetch_add(1, Ordering::Relaxed) + 1;
+            ASYNC_STATS[3].fetch_add(began.elapsed().as_micros() as u64, Ordering::Relaxed);
+            if n == 1 || n.is_multiple_of(256) {
+                tracing::info!(
+                    written = n,
+                    replaced = ASYNC_STATS[2].load(Ordering::Relaxed),
+                    us = ASYNC_STATS[3].load(Ordering::Relaxed),
+                    "texture read-backs written by their own thread (VICTORY_TEXBACK_ASYNC=1)"
+                );
+            }
+        }
+    }
+}
+
+/// Once the list has run, tile its texels back into the same title allocation.
+fn land_now(back: &Back) {
     static COPIED: AtomicU64 = AtomicU64::new(0);
     static STALE: AtomicU64 = AtomicU64::new(0);
     let _mapping = crate::watch::title_memory_reading();

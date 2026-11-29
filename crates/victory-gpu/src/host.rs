@@ -2836,6 +2836,10 @@ struct Line {
     in_hand: Vec<(usize, crate::queue::Written, usize)>,
     /// With [`card_steps`]: what the flights being landed write.
     landing: Vec<card_steps::Writer>,
+    /// With [`land_early`]: the declared ranges of flights being landed whose shaders'
+    /// writes are in title memory already (no longer in `written`); the flights'
+    /// memory values are still being told ([`late_met_known`]).
+    released: Vec<(usize, usize)>,
 }
 
 // SAFETY: D3D12 objects (free-threaded) and host lists nothing records
@@ -2852,6 +2856,7 @@ static LINE: Mutex<Line> = Mutex::new(Line {
     landed: Vec::new(),
     in_hand: Vec::new(),
     landing: Vec::new(),
+    released: Vec::new(),
 });
 /// Told when a flight joins [`LINE`] or it is poked.
 static LINE_MOVED: std::sync::Condvar = std::sync::Condvar::new();
@@ -2882,6 +2887,48 @@ static LATE_STATS: [std::sync::atomic::AtomicU64; 18] = [const { std::sync::atom
 /// Since the last frame-rate line: the microseconds settles waited for the
 /// card, by why they settled (the `WHY_` places).
 static LATE_WAITED: [std::sync::atomic::AtomicU64; 11] = [const { std::sync::atomic::AtomicU64::new(0) }; 11];
+
+/// Loop 5, `VICTORY_SETTLE_WHO=1` (off by default: nothing is timed): of the waits for
+/// flights because the next submission reads title memory they may write ("TITLE READ"),
+/// the microseconds by what read it: 0 a buffer copy, 1 a fill of upload memory, 2 a
+/// texture or movie plane, 3 a copy done at its place, 4 a host copy of what a copy done on
+/// the card wrote ([`card_steps`]). Shown by the F3 detail page in place of the line of the
+/// top settle when that is the title read.
+pub(crate) static READ_US: [std::sync::atomic::AtomicU64; 5] = [const { std::sync::atomic::AtomicU64::new(0) }; 5];
+
+/// The kind ([`READ_US`]) of the title read that [`late_blocked`] found last.
+static READ_KIND: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// Whether the waits for a title read are timed by kind (`VICTORY_SETTLE_WHO=1`).
+pub(crate) fn settle_who() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("VICTORY_SETTLE_WHO").is_some_and(|v| v == "1"))
+}
+
+/// Notes that the title read of kind `kind` ([`READ_US`]) is what the next wait is for.
+fn read_kind(kind: usize) {
+    if settle_who() {
+        READ_KIND.store(kind, Ordering::Relaxed);
+    }
+}
+
+/// Loop 5, `VICTORY_LAND_EARLY=1` (off by default): with the relay, the submitting
+/// thread that waits for flights to land (a title read of what they wrote, title memory
+/// that changed under their writes) is told when what their shaders wrote is in title
+/// memory, not when the landing is over with the flight's read-backs (texture tiling, which
+/// may wait for the write watch), its bottom-of-pipe writes and its fence signals.
+pub(crate) fn land_early() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| relay() && std::env::var_os("VICTORY_LAND_EARLY").is_some_and(|v| v == "1"))
+}
+
+/// Loop 5, `VICTORY_READ_HEAP_FIRST=1` (off by default): the round of the heaps' records
+/// that a submission needs is asked for before it waits for flights it reads from, so it
+/// runs beside the wait and not after it.
+fn heaps_first() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("VICTORY_READ_HEAP_FIRST").is_some_and(|v| v == "1"))
+}
 
 /// Whether `[from, to)` touches one of `ranges` (in order, joined).
 fn touches(ranges: &[(usize, usize)], from: usize, to: usize) -> bool {
@@ -2929,7 +2976,13 @@ fn late_blocked(runs: &[&HostList]) -> Option<usize> {
         }
         (line.written.clone(), card_steps::copies(&line))
     };
-    blocked_by(&written, runs, true).or_else(|| card_steps::copied_read(&copies, runs).then_some(WHY_READ))
+    blocked_by(&written, runs, true).or_else(|| {
+        let copied = card_steps::copied_read(&copies, runs);
+        if copied {
+            read_kind(4);
+        }
+        copied.then_some(WHY_READ)
+    })
 }
 
 /// Whether a small fill of upload memory, or copy of a title buffer, goes on without waiting for
@@ -3121,6 +3174,7 @@ fn blocked_by(written: &[(usize, usize)], runs: &[&HostList], count: bool) -> Op
                 &Step::Copy(dst, src, len) => {
                     if let Some(_read) = copy_blocked(written, dst, src, len) {
                         if count {
+                            read_kind(0);
                             LATE_STATS[15].fetch_add(1, Ordering::Relaxed);
                             #[cfg(feature = "diagnostics")]
                             if _read {
@@ -3135,6 +3189,7 @@ fn blocked_by(written: &[(usize, usize)], runs: &[&HostList], count: bool) -> Op
                 &Step::Fill(_, src, len, _) => {
                     if read_blocked(written, src, len) {
                         if count {
+                            read_kind(1);
                             LATE_STATS[16].fetch_add(1, Ordering::Relaxed);
                             #[cfg(feature = "diagnostics")]
                             blame("a fill of upload memory", written, src, len);
@@ -3146,6 +3201,7 @@ fn blocked_by(written: &[(usize, usize)], runs: &[&HostList], count: bool) -> Op
                     let (at, len) = staging.memory();
                     if touches(written, at, at + len) {
                         if count {
+                            read_kind(2);
                             LATE_STATS[17].fetch_add(1, Ordering::Relaxed);
                             #[cfg(feature = "diagnostics")]
                             blame("a texture", written, at, len);
@@ -3156,6 +3212,7 @@ fn blocked_by(written: &[(usize, usize)], runs: &[&HostList], count: bool) -> Op
                 &Step::Plane((at, len), _) => {
                     if touches(written, at, at.saturating_add(len)) {
                         if count {
+                            read_kind(2);
                             LATE_STATS[17].fetch_add(1, Ordering::Relaxed);
                             #[cfg(feature = "diagnostics")]
                             blame("a movie plane", written, at, len);
@@ -3169,6 +3226,7 @@ fn blocked_by(written: &[(usize, usize)], runs: &[&HostList], count: bool) -> Op
                     place::Waits::ForReaders => placed.push((p.dst, p.dst + p.len)),
                     place::Waits::Yes => {
                         if count {
+                            read_kind(3);
                             LATE_STATS[15].fetch_add(1, Ordering::Relaxed);
                             #[cfg(feature = "diagnostics")]
                             blame("a buffer copy at its place", written, p.src, p.len);
@@ -3182,9 +3240,12 @@ fn blocked_by(written: &[(usize, usize)], runs: &[&HostList], count: bool) -> Op
     }
     static AFTER: OnceLock<bool> = OnceLock::new();
     let after = *AFTER.get_or_init(|| std::env::var_os("VICTORY_PLACED_READERS").is_some_and(|v| v == "1"));
-    (!placed.is_empty()
-        && if after { place::read_by_after(runs, written) } else { place::read_by(runs, placed) })
-    .then_some(WHY_READ)
+    let read = !placed.is_empty()
+        && if after { place::read_by_after(runs, written) } else { place::read_by(runs, placed) };
+    if read && count {
+        read_kind(3);
+    }
+    read.then_some(WHY_READ)
 }
 
 /// With flights in the air, after the submission's write-watch asking:
@@ -3356,7 +3417,7 @@ pub(crate) fn late_met_known(wait: &crate::list::ValueWait) -> Option<bool> {
         if line.line.is_empty() && line.in_hand.is_empty() {
             return Some(false);
         }
-        let mut unsure = touches(&line.written, address, address + bytes);
+        let mut unsure = touches(&line.written, address, address + bytes) || touches(&line.released, address, address + bytes);
         // (With the relay: first the writes of flights being landed.)
         let writes = line.in_hand.iter().map(|(at, what, n)| (at, what, n)).chain(line.line.iter().filter_map(|item| match item {
             Late::Write(at, what, n) => Some((at, what, n)),
@@ -3424,6 +3485,8 @@ fn land() {
 /// see it.
 fn late_helper() {
     crate::cores::keep_on_fast_cores("victory-late-wait");
+    // `VICTORY_LATE_PRIORITY` (-2..2; unset: the thread's own, as before).
+    crate::loop2::set_priority("VICTORY_LATE_PRIORITY", 0, 0);
     let Some(host) = host() else {
         return;
     };
@@ -3568,6 +3631,8 @@ struct RelayFetch {
 /// lists and looking at what queues hold are left to [`late_helper`].
 fn relay_worker() {
     crate::cores::keep_on_fast_cores("victory-relay");
+    // `VICTORY_RELAY_PRIORITY` (-2..2; unset: the thread's own, as before).
+    crate::loop2::set_priority("VICTORY_RELAY_PRIORITY", 0, 0);
     let Some(host) = host() else {
         return;
     };
@@ -3828,6 +3893,7 @@ fn late_line(frames: f64) {
     card_steps::log(frames);
     crate::port::log(frames);
     crate::port_cbv::log(frames);
+    crate::loop2::log(frames, crate::list::thin::op_names());
     crate::picked::log(frames);
     #[cfg(feature = "diagnostics")]
     log_blame(frames);
@@ -3845,6 +3911,10 @@ pub(crate) mod aside;
 pub(crate) mod awake;
 mod card_steps;
 pub(crate) mod indirects;
+#[cfg(feature = "diagnostics")]
+mod font;
+#[cfg(feature = "diagnostics")]
+mod menu;
 #[cfg(feature = "diagnostics")]
 mod panel;
 mod place;
@@ -3998,6 +4068,16 @@ fn declared_writes(runs: &[&HostList]) -> Vec<Declared> {
 pub(crate) fn walls_trace() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| std::env::var_os("VICTORY_WALLS_TRACE").is_some_and(|v| v == "1" || v == "2"))
+}
+
+/// The round of the heaps' records a submission needs, asked for (renderer port #7 part 1,
+/// `VICTORY_PORT_JOURNAL_HEAPS=1`: the round asked for when the title submitted it, if that
+/// is known).
+fn begin_heaps() -> crate::descriptor::SyncedHeaps {
+    match crate::port_journal::needed() {
+        0 => crate::descriptor::begin_sync_heaps(),
+        mark => crate::descriptor::begin_sync_heaps_after(mark),
+    }
 }
 
 /// After `list` has run: the texels its read-backs copied into host
@@ -5066,6 +5146,26 @@ impl Host {
                 }
                 crate::land::spent(crate::land::stat::DONE, finishing);
                 COPY_BACK[0].fetch_add(landing.elapsed().as_micros() as u64, Ordering::Relaxed);
+                if land_early() {
+                    // What their shaders wrote is in title memory: whoever waits to read it
+                    // goes on now. What the read-backs are still to write (textures) stays
+                    // declared until the landing is over.
+                    let mut line = line();
+                    let Line { line: queued, written, released, .. } = &mut *line;
+                    let mut open: Vec<(usize, usize)> = flights.iter().flat_map(|f| f.texture_back_ranges.iter().copied()).collect();
+                    let gone: Vec<(usize, usize)> = flights.iter().flat_map(|f| f.back.iter().flat_map(|(_, r)| r.iter().copied())).collect();
+                    for item in queued.iter() {
+                        if let Late::Run(flight) = item {
+                            open.extend(flight.back.iter().flat_map(|(_, r)| r.iter().copied()));
+                            open.extend(flight.texture_back_ranges.iter().copied());
+                        }
+                    }
+                    written.clear();
+                    join_ranges(written, open);
+                    join_ranges(released, gone);
+                    drop(line);
+                    LINE_LANDED.notify_all();
+                }
                 RELAY_STATS[0].fetch_add(1, Ordering::Relaxed);
                 RELAY_STATS[1].fetch_add(flights.len() as u64, Ordering::Relaxed);
             }
@@ -5123,6 +5223,7 @@ impl Host {
                 landed: kept,
                 in_hand,
                 landing,
+                released,
                 ..
             } = &mut *line;
             kept.extend(landed);
@@ -5140,6 +5241,7 @@ impl Host {
                 }
             }
             join_ranges(written, ranges);
+            released.clear();
             *settling = false;
             // The landed lists are reset, and what queues hold looked at,
             // by the helper thread (they take locks a waiter may hold).
@@ -5660,11 +5762,16 @@ impl Host {
         #[cfg(feature = "diagnostics")]
         ahead.part(12);
         stage.next("submit: waiting for flights it reads from");
+        // `VICTORY_READ_HEAP_FIRST=1`: the heaps' records are asked for before the wait.
+        let heaps_early = (late && heaps_first()).then(begin_heaps);
+        let read_wait = std::time::Instant::now();
+        let mut read_why = None;
         if !late {
             self.settle(&mut submitted, WHY_SYNC);
         } else if own.is_none()
             && let Some(why) = late_blocked(runs)
         {
+            read_why = Some(why);
             if relay_exact() && why == WHY_READ {
                 // Only until the flights that may write what is read have
                 // landed: their copy-back's end, not the card's other work.
@@ -5675,6 +5782,9 @@ impl Host {
                 self.settle(&mut submitted, why);
             }
         }
+        if read_why == Some(WHY_READ) && settle_who() {
+            READ_US[READ_KIND.load(Ordering::Relaxed).min(4)].fetch_add(read_wait.elapsed().as_micros() as u64, Ordering::Relaxed);
+        }
         #[cfg(feature = "diagnostics")]
         ahead.part(13);
         // Descriptors the title copied into placed heaps directly, before
@@ -5682,10 +5792,7 @@ impl Host {
         // Renderer port #7 part 1 (`VICTORY_PORT_JOURNAL_HEAPS=1`): the round asked
         // for when the title submitted it, if that is known (`crate::port_journal`).
         let heaps_on = crate::port_journal::on();
-        let heaps_synced = match crate::port_journal::needed() {
-            0 => crate::descriptor::begin_sync_heaps(),
-            mark => crate::descriptor::begin_sync_heaps_after(mark),
-        };
+        let heaps_synced = heaps_early.unwrap_or_else(begin_heaps);
         // That list runs first, and is one of the submission's from here on.
         let with: Vec<&HostList>;
         let runs = match &own {
@@ -6585,12 +6692,13 @@ impl HostList {
         if left_open {
             FRESH_OPEN[1].fetch_add(1, Ordering::Relaxed);
         } else {
+            let began = std::time::Instant::now();
             // SAFETY: the list is not executing.
-            let reset = unsafe {
-                self.allocator
-                    .Reset()
-                    .and_then(|()| self.list.Reset(&self.allocator, None))
-            };
+            let allocator = unsafe { self.allocator.Reset() };
+            let between = std::time::Instant::now();
+            // SAFETY: as above.
+            let reset = allocator.and_then(|()| unsafe { self.list.Reset(&self.allocator, None) });
+            crate::loop2::reset_done(between - began, between.elapsed());
             if let Err(e) = reset {
                 fail(format_args!("a host command list did not reset ({e})"));
             }
@@ -8978,6 +9086,9 @@ struct Presenter {
     composer: Option<crate::compose::Composer>,
     #[cfg(feature = "diagnostics")]
     panel: panel::Panel,
+    /// The F1 settings menu (closed: nothing drawn, nothing allocated).
+    #[cfg(feature = "diagnostics")]
+    menu: menu::Menu,
 }
 
 /// The frame rate, shown in the window's caption every second and logged
@@ -9535,7 +9646,10 @@ impl Host {
                 crate::popwatch::take(&self.device, list, texture)
             };
             #[cfg(feature = "diagnostics")]
-            p.panel.draw(self, copy, &back, (width, height), format);
+            {
+                p.panel.draw(self, copy, &back, (width, height), format);
+                p.menu.draw(self, copy, &back, (width, height), format);
+            }
             #[cfg(not(feature = "diagnostics"))]
             let _ = frame;
             if composed {
@@ -9584,7 +9698,10 @@ impl Host {
             let _ = p.swap_chain.Present(0, DXGI_PRESENT(0));
             showing.next("the frame meter");
             #[cfg(feature = "diagnostics")]
-            p.panel.frame(p.meter.line_due());
+            {
+                p.panel.frame(p.meter.line_due());
+                p.menu.frame();
+            }
             p.meter.frame(p.hwnd);
             showing.end();
             #[cfg(feature = "diagnostics")]
@@ -9640,6 +9757,8 @@ impl Host {
                 composer: None,
                 #[cfg(feature = "diagnostics")]
                 panel: panel::Panel::new(),
+                #[cfg(feature = "diagnostics")]
+                menu: menu::Menu::new(),
             })
         }
     }

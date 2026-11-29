@@ -1178,28 +1178,33 @@ impl TextureQueue {
     ///   (run 52: 98% of the drawn pixels had no colour texture in the
     ///   first 3D frames).
     fn due(&self, frame: u64, max: usize) -> Vec<(u32, u64)> {
-        let mut again: Vec<(u64, u32, u64)> = Vec::new();
-        let mut fresh: Vec<(u64, u32, u64)> = Vec::new();
-        for (&index, w) in self.slots.iter().filter(|(_, w)| w.due <= frame) {
-            let class = if w.looks > 0 || w.mapped > 0 { &mut again } else { &mut fresh };
-            class.push((w.written, index, w.write));
-        }
-        // By the number of the write, counted over the run.
-        let newest_first = |a: &(u64, u32, u64), b: &(u64, u32, u64)| b.2.cmp(&a.2);
-        again.sort_unstable_by(newest_first);
-        fresh.sort_unstable_by(newest_first);
-        let mut order: Vec<(u32, u64)> = again.iter().map(|&(_, index, write)| (index, write)).collect();
-        let (mut new, mut old) = (0, fresh.len());
-        while new < old && order.len() < max {
-            order.push((fresh[new].1, fresh[new].2));
-            new += 1;
-            if new < old && order.len() < max {
-                old -= 1;
-                order.push((fresh[old].1, fresh[old].2));
+        self.due_and_census(frame).0.order(max)
+    }
+
+    /// [`TextureQueue::due`]'s slots, not in order yet, and
+    /// [`TextureQueue::census`], in one look at every slot: what the queue's
+    /// lock is held for with `VICTORY_QUEUE_DUE_OUTSIDE=1`. The order is made
+    /// after it is let go ([`Due::order`]). Ordered under the lock, the queue
+    /// of some 40,000 slots kept it 1-5 ms a pass (VIctory-NVIDIA 2de963d),
+    /// and the title's recording threads, whose every descriptor copy notes
+    /// its slot here, waited that long behind it.
+    fn due_and_census(&self, frame: u64) -> (Due, [u64; 5]) {
+        let mut due = Due::default();
+        let mut c = [self.slots.len() as u64, 0, 0, 0, 0];
+        for (&index, w) in &self.slots {
+            if w.mapped > 0 {
+                c[3] += 1;
+            } else if w.looks > 0 {
+                c[2] += 1;
+            }
+            if w.due <= frame {
+                c[1] += 1;
+                c[4] = c[4].max(frame.saturating_sub(w.written));
+                let class = if w.looks > 0 || w.mapped > 0 { &mut due.again } else { &mut due.fresh };
+                class.push((w.written, index, w.write));
             }
         }
-        order.truncate(max);
-        order
+        (due, c)
     }
 
     /// The entry of `index` if it is still the write the pass was handed.
@@ -1315,6 +1320,45 @@ impl TextureQueue {
         }
         c
     }
+}
+
+/// The slots due, taken from the queue ([`TextureQueue::due_and_census`]):
+/// (frame written, slot, write number) of those looked at before and of the
+/// others.
+#[derive(Default)]
+struct Due {
+    again: Vec<(u64, u32, u64)>,
+    fresh: Vec<(u64, u32, u64)>,
+}
+
+impl Due {
+    /// Up to `max` of them, in the order [`TextureQueue::due`] serves them.
+    fn order(self, max: usize) -> Vec<(u32, u64)> {
+        let Due { mut again, mut fresh } = self;
+        // By the number of the write, counted over the run.
+        let newest_first = |a: &(u64, u32, u64), b: &(u64, u32, u64)| b.2.cmp(&a.2);
+        again.sort_unstable_by(newest_first);
+        fresh.sort_unstable_by(newest_first);
+        let mut order: Vec<(u32, u64)> = again.iter().map(|&(_, index, write)| (index, write)).collect();
+        let (mut new, mut old) = (0, fresh.len());
+        while new < old && order.len() < max {
+            order.push((fresh[new].1, fresh[new].2));
+            new += 1;
+            if new < old && order.len() < max {
+                old -= 1;
+                order.push((fresh[old].1, fresh[old].2));
+            }
+        }
+        order.truncate(max);
+        order
+    }
+}
+
+/// Whether the due slots are ordered after the queue's lock is let go
+/// (`VICTORY_QUEUE_DUE_OUTSIDE=1`; off: under it, as before).
+fn due_outside() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| crate::switch::on("VICTORY_QUEUE_DUE_OUTSIDE"))
 }
 
 /// Whether `view` is of a texture the title may fill itself: a texture it
@@ -1993,6 +2037,10 @@ impl HostHeap {
     /// ([`TextureQueue::census`]).
     #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn texture_slots_due(&self, frame: u64, max: usize) -> (Vec<(u32, u64)>, [u64; 5]) {
+        if due_outside() {
+            let (due, census) = self.textures.lock().unwrap_or_else(|e| e.into_inner()).due_and_census(frame);
+            return (if max == 0 { Vec::new() } else { due.order(max) }, census);
+        }
         let textures = self.textures.lock().unwrap_or_else(|e| e.into_inner());
         (if max == 0 { Vec::new() } else { textures.due(frame, max) }, textures.census(frame))
     }
@@ -2008,6 +2056,19 @@ impl HostHeap {
         max: usize,
         wanted: bool,
     ) -> (Vec<(u32, u64)>, Vec<Option<(u64, u64, u64, u8, u64)>>, [u64; 5]) {
+        if due_outside() {
+            // The slots and the census in one look; the order outside the
+            // lock; the lock again for what is known of the slots served.
+            let (due, census) = self.textures.lock().unwrap_or_else(|e| e.into_inner()).due_and_census(frame);
+            let order = if max == 0 { Vec::new() } else { due.order(max) };
+            let known = if wanted {
+                let textures = self.textures.lock().unwrap_or_else(|e| e.into_inner());
+                order.iter().map(|&(index, _)| textures.checked(index)).collect()
+            } else {
+                vec![None; order.len()]
+            };
+            return (order, known, census);
+        }
         let textures = self.textures.lock().unwrap_or_else(|e| e.into_inner());
         let order = if max == 0 { Vec::new() } else { textures.due(frame, max) };
         let known = if wanted {
@@ -5798,6 +5859,12 @@ mod tests {
             assert_eq!(q.due(frame, 100)[0].0, 17);
         }
         assert_eq!(q.census(9)[2], 1);
+        // The census made with the slots due is the census, and the order
+        // made outside the lock the order.
+        for at in [0, 9, frame, u64::MAX] {
+            assert_eq!(q.due_and_census(at).1, q.census(at));
+            assert_eq!(q.due_and_census(at).0.order(100), q.due(at, 100));
+        }
         q.done(17, w17);
         assert!(!q.due(u64::MAX, 100).iter().any(|d| d.0 == 17));
         // Uploaded with part of its memory there: kept, with what was there.

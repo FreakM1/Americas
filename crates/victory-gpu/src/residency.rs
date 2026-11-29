@@ -143,16 +143,100 @@ pub(crate) fn pressured() -> bool {
 /// just failed with `E_OUTOFMEMORY`, requiring emergency throttling.
 pub(crate) fn critical_commit() -> bool {
     let now = crate::host::coarse_ms();
-    now < RETRY_UPLOAD_AT.load(Ordering::Relaxed) || sample_commit(now) < 1536 * MIB
+    now < RETRY_UPLOAD_AT.load(Ordering::Relaxed) || sample_commit(now) < critical_commit_floor()
+}
+
+/// The OS commit headroom under which the prefetch of textures is throttled hard
+/// ([`critical_commit`]): 1536 MiB, or `VICTORY_COMMIT_CRITICAL_MB` (0: never from headroom;
+/// only an allocation that failed does). Loop 3: on a 32 GiB host whose commit limit sits at
+/// 18-19 GiB the headroom stays at 0.5-1.8 GiB in the boat scene and every frame was held to
+/// [`prefetch_limit`]'s smallest budget, while the title's surfaces (clothes) waited black.
+fn critical_commit_floor() -> u64 {
+    static FLOOR: OnceLock<u64> = OnceLock::new();
+    *FLOOR.get_or_init(|| {
+        let mib = parse_mib(std::env::var("VICTORY_COMMIT_CRITICAL_MB").ok().as_deref(), 1536);
+        if mib != 1536 {
+            tracing::info!(mib, "VICTORY_COMMIT_CRITICAL_MB: commit headroom that throttles texture prefetch hard");
+        }
+        mib * MIB
+    })
+}
+
+/// A size in MiB from a switch; `default` when it is unset or unreadable. Pure, for testing.
+fn parse_mib(value: Option<&str>, default: u64) -> u64 {
+    value.map(str::trim).and_then(|v| v.parse().ok()).unwrap_or(default)
+}
+
+/// The per-frame prefetch caps (critical, pressured) in bytes: 16 and 64 MiB, or
+/// `VICTORY_PREFETCH_CRITICAL_MB` and `VICTORY_PREFETCH_PRESSURE_MB`.
+fn prefetch_caps() -> (u64, u64) {
+    static CAPS: OnceLock<(u64, u64)> = OnceLock::new();
+    *CAPS.get_or_init(|| {
+        let critical = parse_mib(std::env::var("VICTORY_PREFETCH_CRITICAL_MB").ok().as_deref(), 16);
+        let pressure = parse_mib(std::env::var("VICTORY_PREFETCH_PRESSURE_MB").ok().as_deref(), 64);
+        if (critical, pressure) != (16, 64) {
+            tracing::info!(critical, pressure, "VICTORY_PREFETCH_*_MB: texture prefetch caps a frame under memory pressure");
+        }
+        (critical * MIB, pressure * MIB)
+    })
 }
 
 /// A soft per-frame admission limit. A single texture can cross it. The
 /// queue retains unserved slots so they can be retried on later frames.
 pub(crate) fn prefetch_limit(bytes: u64, pressure: bool, critical: bool, limited: bool, staging: u64) -> u64 {
+    let (mut critical_cap, pressure_cap) = prefetch_caps();
     if critical {
-        bytes.min(16 << 20)
+        if let Some(top) = adapt() {
+            critical_cap = adaptive_critical_cap(AVAILABLE_COMMIT.load(Ordering::Relaxed), critical_cap, top.max(critical_cap), critical_commit_floor());
+        }
+    }
+    prefetch_limit_with(bytes, pressure, critical, limited, staging, (critical_cap, pressure_cap))
+}
+
+/// Loop 4, `VICTORY_COMMIT_ADAPT` (unset or `0`: as before): the commit headroom under the
+/// critical line is not one step (16 MB a frame whether 1.4 GiB or 0.3 GiB are left) but a
+/// ramp: from the critical cap at the upload reserve (512 MiB) up to `1` = the pressure cap
+/// (64 MB), or `<n>` = n MiB, at the critical line. At 7-10 fps and 1.0-1.5 GiB left that
+/// is 4 times the textures a second, and the staging pool keeps one block instead of
+/// returning every idle one each second (see [`critical_staging_keep`]) so that it is not
+/// made again at once. Returns the top of the ramp in bytes.
+fn adapt() -> Option<u64> {
+    static TOP: OnceLock<Option<u64>> = OnceLock::new();
+    *TOP.get_or_init(|| {
+        let top = match std::env::var("VICTORY_COMMIT_ADAPT").ok().as_deref().map(str::trim) {
+            None | Some("") | Some("0") => return None,
+            Some("1") => prefetch_caps().1,
+            Some(n) => n.parse::<u64>().ok()? * MIB,
+        };
+        tracing::info!(top_mib = top >> 20, "VICTORY_COMMIT_ADAPT: the texture prefetch cap under commit pressure grows with the headroom");
+        Some(top)
+    })
+}
+
+/// The ramp of [`adapt`]: `lo` at or under the upload reserve, `hi` at or over `floor`,
+/// a straight line between. Pure, for testing.
+fn adaptive_critical_cap(headroom: u64, lo: u64, hi: u64, floor: u64) -> u64 {
+    const RESERVE: u64 = 512 * MIB;
+    if hi <= lo || floor <= RESERVE || headroom <= RESERVE {
+        return lo;
+    }
+    if headroom >= floor {
+        return hi;
+    }
+    lo + (hi - lo) * (headroom - RESERVE) / (floor - RESERVE)
+}
+
+/// How many idle staging blocks the pool keeps while the commit headroom is critical: 0 (as
+/// before: all returned), or with `VICTORY_COMMIT_ADAPT` one while 768 MiB or more is left.
+pub(crate) fn critical_staging_keep() -> usize {
+    usize::from(adapt().is_some() && AVAILABLE_COMMIT.load(Ordering::Relaxed) >= 768 * MIB)
+}
+
+fn prefetch_limit_with(bytes: u64, pressure: bool, critical: bool, limited: bool, staging: u64, caps: (u64, u64)) -> u64 {
+    if critical {
+        bytes.min(caps.0)
     } else if pressure || (limited && staging >= GIB) {
-        bytes.min(64 << 20)
+        bytes.min(caps.1)
     } else {
         bytes
     }
@@ -185,6 +269,42 @@ mod tests {
         assert!(next_pressure(true, 6 * GIB, 5 * GIB));
         assert!(!next_pressure(true, 5 * GIB, 6 * GIB));
         assert!(!next_pressure(false, 4 * GIB, 5 * GIB));
+    }
+
+    #[test]
+    fn the_prefetch_caps_follow_their_switches_and_default_to_the_old_numbers() {
+        assert_eq!(parse_mib(None, 16), 16);
+        assert_eq!(parse_mib(Some(" 128 "), 16), 128);
+        assert_eq!(parse_mib(Some("lots"), 64), 64);
+        let old = (16 << 20, 64 << 20);
+        let raised = (192 << 20, 192 << 20);
+        for (pressure, critical, limited, staging) in
+            [(false, false, false, 0), (true, false, false, 0), (false, true, true, 2 * GIB), (true, true, false, 0)]
+        {
+            let bytes = 512 << 20;
+            assert!(prefetch_limit_with(bytes, pressure, critical, limited, staging, raised) >= prefetch_limit_with(bytes, pressure, critical, limited, staging, old));
+        }
+        assert_eq!(prefetch_limit_with(512 << 20, false, true, false, 0, raised), 192 << 20);
+        assert_eq!(prefetch_limit_with(512 << 20, false, true, false, 0, old), 16 << 20);
+        assert_eq!(prefetch_limit_with(512 << 20, false, false, false, 0, raised), 512 << 20);
+    }
+
+    #[test]
+    fn the_adaptive_cap_is_a_ramp_between_the_reserve_and_the_critical_line() {
+        let (lo, hi, floor) = (16 * MIB, 64 * MIB, 1536 * MIB);
+        assert_eq!(adaptive_critical_cap(300 * MIB, lo, hi, floor), lo);
+        assert_eq!(adaptive_critical_cap(512 * MIB, lo, hi, floor), lo);
+        assert_eq!(adaptive_critical_cap(1024 * MIB, lo, hi, floor), 40 * MIB);
+        assert_eq!(adaptive_critical_cap(1536 * MIB, lo, hi, floor), hi);
+        assert_eq!(adaptive_critical_cap(4096 * MIB, lo, hi, floor), hi);
+        // A top under the old cap, or a floor under the reserve, changes nothing.
+        assert_eq!(adaptive_critical_cap(1024 * MIB, lo, lo, floor), lo);
+        assert_eq!(adaptive_critical_cap(1024 * MIB, lo, hi, 256 * MIB), lo);
+        // Never under the old cap, never over the top.
+        for h in (0..2048).step_by(64) {
+            let cap = adaptive_critical_cap(h * MIB, lo, hi, floor);
+            assert!((lo..=hi).contains(&cap));
+        }
     }
 
     #[test]

@@ -1,0 +1,887 @@
+{
+    "version":  1,
+    "note":  "Round 8: the F1 menu replica (tab F1 MENU), the option MOUSE AND KEYBOARD and the maps between the start screen and the in-game menu file (menu-settings.txt). Loaded by Freak-Launcher.ps1; ids must not collide with options.json.",
+    "options":  [
+                    {
+                        "id":  "mnk",
+                        "group":  "sys_window",
+                        "order":  25,
+                        "label":  "Mouse and keyboard",
+                        "help":  "What it does: the F1 menu row MOUSE AND KEYBOARD. On (default): this PC\u0027s keys and mouse drive a stand-in pad (WASD, mouse as the right stick, F4 toggles it). Off: the game only sees a real pad (and VICTORY_KEYS). Written as VICTORY_MNK=0 for Off; nothing for On. Changes at once in the game from the F1 menu.",
+                        "kind":  "choice",
+                        "name":  "VICTORY_MNK",
+                        "default":  "",
+                        "values":  [
+                                       {
+                                           "value":  "",
+                                           "label":  "On (default)"
+                                       },
+                                       {
+                                           "value":  "0",
+                                           "label":  "Off (pad only)"
+                                       }
+                                   ],
+                        "effect":  "input",
+                        "risk":  "safe",
+                        "level":  "basic",
+                        "requires":  "",
+                        "shader_cache":  false
+                    }
+                ],
+    "menu":  {
+                 "keys":  [
+                              "VICTORY_FRAME_INTERVAL_MS",
+                              "VICTORY_FRAME_INTERVAL_US",
+                              "VICTORY_FPS_LINE",
+                              "VICTORY_PANEL",
+                              "VICTORY_FULLSCREEN",
+                              "VICTORY_MOUSE_CAPTURE",
+                              "VICTORY_MNK",
+                              "VICTORY_IME_ENGLISH",
+                              "VICTORY_MENU_CONSOLE",
+                              "VICTORY_NATIVE_1440P",
+                              "VICTORY_RENDER_1080P",
+                              "VICTORY_RENDER_SCALE",
+                              "VICTORY_OWN_UPSCALER",
+                              "VICTORY_AMBIENT",
+                              "VICTORY_AMBIENT_SPECULAR",
+                              "VICTORY_AMBIENT_AIR",
+                              "VICTORY_BVH_BUILDER",
+                              "VICTORY_WATER_SKIP",
+                              "VICTORY_LEAVE_OUT",
+                              "VICTORY_EARLY_DEPTH"
+                          ],
+                 "switch_keys":  [
+                                     "VICTORY_FPS_LINE",
+                                     "VICTORY_PANEL",
+                                     "VICTORY_FULLSCREEN",
+                                     "VICTORY_MOUSE_CAPTURE",
+                                     "VICTORY_IME_ENGLISH",
+                                     "VICTORY_NATIVE_1440P",
+                                     "VICTORY_RENDER_1080P",
+                                     "VICTORY_OWN_UPSCALER",
+                                     "VICTORY_BVH_BUILDER",
+                                     "VICTORY_WATER_SKIP",
+                                     "VICTORY_EARLY_DEPTH",
+                                     "VICTORY_AMBIENT_SPECULAR"
+                                 ],
+                 "var_option":  {
+                                    "VICTORY_FRAME_INTERVAL_MS":  "frame_interval",
+                                    "VICTORY_FRAME_INTERVAL_US":  "frame_interval_us",
+                                    "VICTORY_FPS_LINE":  "fps_line",
+                                    "VICTORY_PANEL":  "panel",
+                                    "VICTORY_FULLSCREEN":  "fullscreen",
+                                    "VICTORY_MOUSE_CAPTURE":  "mouse_capture",
+                                    "VICTORY_MNK":  "mnk",
+                                    "VICTORY_IME_ENGLISH":  "english_keyboard",
+                                    "VICTORY_MENU_CONSOLE":  "console_profile",
+                                    "VICTORY_RENDER_SCALE":  "render_scale",
+                                    "VICTORY_OWN_UPSCALER":  "own_upscaler",
+                                    "VICTORY_AMBIENT":  "ambient_stand_in",
+                                    "VICTORY_AMBIENT_SPECULAR":  "ambient_specular",
+                                    "VICTORY_AMBIENT_AIR":  "fog_cap",
+                                    "VICTORY_BVH_BUILDER":  "bvh_builder",
+                                    "VICTORY_WATER_SKIP":  "water_skip",
+                                    "VICTORY_LEAVE_OUT":  "leave_out",
+                                    "VICTORY_EARLY_DEPTH":  "early_depth"
+                                },
+                 "rows":  [
+                              {
+                                  "label":  "DLSS",
+                                  "gray":  true,
+                                  "options":  [
+                                                  "dlss"
+                                              ],
+                                  "tip":  "NOT IMPLEMENTED: this emulator has no DLSS yet. Nothing here changes or saves anything (it needs the NVIDIA Streamline files, not ported)."
+                              },
+                              {
+                                  "label":  "FRAME GENERATION",
+                                  "gray":  true,
+                                  "options":  [
+                                                  "frame_generation"
+                                              ],
+                                  "tip":  "NOT IMPLEMENTED: there is no frame generation yet (it needs DLSS first). Nothing here changes or saves anything."
+                              },
+                              {
+                                  "label":  "FRAME GEN TYPE",
+                                  "gray":  true,
+                                  "options":  [
+                                                  "frame_gen_type"
+                                              ],
+                                  "tip":  "NOT IMPLEMENTED: there is no frame generation yet. Nothing here changes or saves anything."
+                              },
+                              {
+                                  "label":  "MFG UNLOCKER (MOD, RTX 20/30)",
+                                  "gray":  true,
+                                  "options":  [
+                                                  "mfg_unlocker"
+                                              ],
+                                  "tip":  "NOT IMPLEMENTED: a third-party mod, not ported. Nothing here changes, saves or downloads anything."
+                              },
+                              {
+                                  "label":  "FRAME RATE CAP",
+                                  "live":  false,
+                                  "only":  "",
+                                  "options":  [
+                                                  "frame_interval",
+                                                  "frame_interval_us"
+                                              ],
+                                  "vars":  [
+                                               "VICTORY_FRAME_INTERVAL_MS",
+                                               "VICTORY_FRAME_INTERVAL_US"
+                                           ],
+                                  "choices":  [
+                                                  {
+                                                      "label":  "NONE",
+                                                      "menu":  {
+                                                                   "VICTORY_FRAME_INTERVAL_MS":  "1",
+                                                                   "VICTORY_FRAME_INTERVAL_US":  ""
+                                                               },
+                                                      "set":  {
+                                                                  "frame_interval":  "1",
+                                                                  "frame_interval_us":  ""
+                                                              }
+                                                  },
+                                                  {
+                                                      "label":  "120",
+                                                      "menu":  {
+                                                                   "VICTORY_FRAME_INTERVAL_MS":  "8.333",
+                                                                   "VICTORY_FRAME_INTERVAL_US":  ""
+                                                               },
+                                                      "set":  {
+                                                                  "frame_interval":  "8.333",
+                                                                  "frame_interval_us":  ""
+                                                              }
+                                                  },
+                                                  {
+                                                      "label":  "60",
+                                                      "menu":  {
+                                                                   "VICTORY_FRAME_INTERVAL_MS":  "16.667",
+                                                                   "VICTORY_FRAME_INTERVAL_US":  ""
+                                                               },
+                                                      "set":  {
+                                                                  "frame_interval":  "16.667",
+                                                                  "frame_interval_us":  ""
+                                                              }
+                                                  },
+                                                  {
+                                                      "label":  "30 (THE GAME)",
+                                                      "menu":  {
+                                                                   "VICTORY_FRAME_INTERVAL_MS":  "",
+                                                                   "VICTORY_FRAME_INTERVAL_US":  ""
+                                                               },
+                                                      "set":  {
+                                                                  "frame_interval":  "",
+                                                                  "frame_interval_us":  ""
+                                                              }
+                                                  }
+                                              ],
+                                  "tip":  "VICTORY_FRAME_INTERVAL_MS: our clock and the game limit. Above 30 only helps a PC that already runs over 30 FPS. The game is 30. Applies at the next start."
+                              },
+                              {
+                                  "label":  "FPS AT THE TOP",
+                                  "live":  true,
+                                  "only":  "",
+                                  "options":  [
+                                                  "fps_line"
+                                              ],
+                                  "vars":  [
+                                               "VICTORY_FPS_LINE"
+                                           ],
+                                  "choices":  [
+                                                  {
+                                                      "label":  "ON",
+                                                      "menu":  {
+                                                                   "VICTORY_FPS_LINE":  "1"
+                                                               },
+                                                      "set":  {
+                                                                  "fps_line":  "1"
+                                                              }
+                                                  },
+                                                  {
+                                                      "label":  "OFF",
+                                                      "menu":  {
+                                                                   "VICTORY_FPS_LINE":  ""
+                                                               },
+                                                      "set":  {
+                                                                  "fps_line":  "0"
+                                                              }
+                                                  }
+                                              ],
+                                  "tip":  "VICTORY_FPS_LINE: a small FPS box in the top left, shown while the stats panel (F3) is off. Changes at once in the game."
+                              },
+                              {
+                                  "label":  "STATS PANEL (F3)",
+                                  "live":  true,
+                                  "only":  "",
+                                  "options":  [
+                                                  "panel"
+                                              ],
+                                  "vars":  [
+                                               "VICTORY_PANEL"
+                                           ],
+                                  "choices":  [
+                                                  {
+                                                      "label":  "ON",
+                                                      "menu":  {
+                                                                   "VICTORY_PANEL":  "1"
+                                                               },
+                                                      "set":  {
+                                                                  "panel":  "1"
+                                                              }
+                                                  },
+                                                  {
+                                                      "label":  "OFF",
+                                                      "menu":  {
+                                                                   "VICTORY_PANEL":  ""
+                                                               },
+                                                      "set":  {
+                                                                  "panel":  "0"
+                                                              }
+                                                  }
+                                              ],
+                                  "tip":  "VICTORY_PANEL: the stats panel. F3 cycles panel, detail and off (or the FPS box). Changes at once in the game."
+                              },
+                              {
+                                  "label":  "FULLSCREEN (NO BORDER)",
+                                  "live":  false,
+                                  "only":  "",
+                                  "options":  [
+                                                  "fullscreen"
+                                              ],
+                                  "vars":  [
+                                               "VICTORY_FULLSCREEN"
+                                           ],
+                                  "choices":  [
+                                                  {
+                                                      "label":  "OFF",
+                                                      "menu":  {
+                                                                   "VICTORY_FULLSCREEN":  ""
+                                                               },
+                                                      "set":  {
+                                                                  "fullscreen":  "0"
+                                                              }
+                                                  },
+                                                  {
+                                                      "label":  "ON",
+                                                      "menu":  {
+                                                                   "VICTORY_FULLSCREEN":  "1"
+                                                               },
+                                                      "set":  {
+                                                                  "fullscreen":  "1"
+                                                              }
+                                                  }
+                                              ],
+                                  "tip":  "VICTORY_FULLSCREEN: a window without border over the screen. Applies at the next start."
+                              },
+                              {
+                                  "label":  "MOUSE CAPTURE",
+                                  "live":  false,
+                                  "only":  "",
+                                  "options":  [
+                                                  "mouse_capture"
+                                              ],
+                                  "vars":  [
+                                               "VICTORY_MOUSE_CAPTURE"
+                                           ],
+                                  "choices":  [
+                                                  {
+                                                      "label":  "OFF",
+                                                      "menu":  {
+                                                                   "VICTORY_MOUSE_CAPTURE":  ""
+                                                               },
+                                                      "set":  {
+                                                                  "mouse_capture":  "0"
+                                                              }
+                                                  },
+                                                  {
+                                                      "label":  "ON",
+                                                      "menu":  {
+                                                                   "VICTORY_MOUSE_CAPTURE":  "1"
+                                                               },
+                                                      "set":  {
+                                                                  "mouse_capture":  "1"
+                                                              }
+                                                  }
+                                              ],
+                                  "tip":  "VICTORY_MOUSE_CAPTURE: the cursor stays in the window (it is free while the F1 menu is open). Applies at the next start."
+                              },
+                              {
+                                  "label":  "MOUSE AND KEYBOARD",
+                                  "live":  true,
+                                  "only":  "",
+                                  "options":  [
+                                                  "mnk"
+                                              ],
+                                  "vars":  [
+                                               "VICTORY_MNK"
+                                           ],
+                                  "choices":  [
+                                                  {
+                                                      "label":  "ON",
+                                                      "menu":  {
+                                                                   "VICTORY_MNK":  ""
+                                                               },
+                                                      "set":  {
+                                                                  "mnk":  ""
+                                                              }
+                                                  },
+                                                  {
+                                                      "label":  "OFF",
+                                                      "menu":  {
+                                                                   "VICTORY_MNK":  "0"
+                                                               },
+                                                      "set":  {
+                                                                  "mnk":  "0"
+                                                              }
+                                                  }
+                                              ],
+                                  "tip":  "VICTORY_MNK: this PC\u0027s keys and mouse drive a stand-in pad (mouse = right stick, F4 toggles it). OFF: pad only. Changes at once in the game. KEY BINDINGS is below the list."
+                              },
+                              {
+                                  "label":  "ENGLISH KEYBOARD",
+                                  "live":  false,
+                                  "only":  "",
+                                  "options":  [
+                                                  "english_keyboard"
+                                              ],
+                                  "vars":  [
+                                               "VICTORY_IME_ENGLISH"
+                                           ],
+                                  "choices":  [
+                                                  {
+                                                      "label":  "OFF",
+                                                      "menu":  {
+                                                                   "VICTORY_IME_ENGLISH":  ""
+                                                               },
+                                                      "set":  {
+                                                                  "english_keyboard":  "0"
+                                                              }
+                                                  },
+                                                  {
+                                                      "label":  "ON",
+                                                      "menu":  {
+                                                                   "VICTORY_IME_ENGLISH":  "1"
+                                                               },
+                                                      "set":  {
+                                                                  "english_keyboard":  "1"
+                                                              }
+                                                  }
+                                              ],
+                                  "tip":  "VICTORY_IME_ENGLISH: the en-US layout in the game window (if it is installed). Applies at the next start."
+                              },
+                              {
+                                  "label":  "CONSOLE",
+                                  "live":  false,
+                                  "only":  "",
+                                  "options":  [
+                                                  "console_profile"
+                                              ],
+                                  "vars":  [
+                                               "VICTORY_MENU_CONSOLE"
+                                           ],
+                                  "choices":  [
+                                                  {
+                                                      "label":  "SERIES X",
+                                                      "menu":  {
+                                                                   "VICTORY_MENU_CONSOLE":  "series-x"
+                                                               },
+                                                      "set":  {
+                                                                  "console_profile":  "series-x"
+                                                              }
+                                                  },
+                                                  {
+                                                      "label":  "SERIES S (FASTER)",
+                                                      "menu":  {
+                                                                   "VICTORY_MENU_CONSOLE":  "series-s"
+                                                               },
+                                                      "set":  {
+                                                                  "console_profile":  "series-s"
+                                                              }
+                                                  }
+                                              ],
+                                  "tip":  "The console the game sees (VICTORY_MENU_CONSOLE replaces --console in the game). Series S is softer and faster. Applies at the next start."
+                              },
+                              {
+                                  "label":  "SERIES X PICTURE",
+                                  "live":  false,
+                                  "only":  "series-x",
+                                  "options":  [
+                                                  "series_x_picture"
+                                              ],
+                                  "vars":  [
+                                               "VICTORY_NATIVE_1440P",
+                                               "VICTORY_RENDER_1080P"
+                                           ],
+                                  "choices":  [
+                                                  {
+                                                      "label":  "3840X2160 (THE GAME)",
+                                                      "menu":  {
+                                                                   "VICTORY_NATIVE_1440P":  "",
+                                                                   "VICTORY_RENDER_1080P":  ""
+                                                               },
+                                                      "set":  {
+                                                                  "series_x_picture":  "4k"
+                                                              }
+                                                  },
+                                                  {
+                                                      "label":  "2560X1440",
+                                                      "menu":  {
+                                                                   "VICTORY_NATIVE_1440P":  "1",
+                                                                   "VICTORY_RENDER_1080P":  ""
+                                                               },
+                                                      "set":  {
+                                                                  "series_x_picture":  "1440"
+                                                              }
+                                                  },
+                                                  {
+                                                      "label":  "1080P TO 1440P",
+                                                      "menu":  {
+                                                                   "VICTORY_NATIVE_1440P":  "",
+                                                                   "VICTORY_RENDER_1080P":  "1"
+                                                               },
+                                                      "set":  {
+                                                                  "series_x_picture":  "1080to1440"
+                                                              }
+                                                  }
+                                              ],
+                                  "tip":  "VICTORY_NATIVE_1440P / VICTORY_RENDER_1080P: the output. High risk, not tested in the game. Series X only (shown here only when CONSOLE = SERIES X). Applies at the next start (pipelines rebuild)."
+                              },
+                              {
+                                  "label":  "SERIES S PICTURE",
+                                  "live":  false,
+                                  "only":  "series-s",
+                                  "options":  [
+                                                  "render_scale",
+                                                  "own_upscaler"
+                                              ],
+                                  "vars":  [
+                                               "VICTORY_RENDER_SCALE",
+                                               "VICTORY_OWN_UPSCALER"
+                                           ],
+                                  "choices":  [
+                                                  {
+                                                      "label":  "0.75 (SHARPER)",
+                                                      "menu":  {
+                                                                   "VICTORY_RENDER_SCALE":  "0.75",
+                                                                   "VICTORY_OWN_UPSCALER":  "1"
+                                                               },
+                                                      "set":  {
+                                                                  "render_scale":  "0.75",
+                                                                  "own_upscaler":  "1"
+                                                              }
+                                                  },
+                                                  {
+                                                      "label":  "0.667 (DEFAULT)",
+                                                      "menu":  {
+                                                                   "VICTORY_RENDER_SCALE":  "0.667",
+                                                                   "VICTORY_OWN_UPSCALER":  "1"
+                                                               },
+                                                      "set":  {
+                                                                  "render_scale":  "0.667",
+                                                                  "own_upscaler":  "1"
+                                                              }
+                                                  },
+                                                  {
+                                                      "label":  "0.58",
+                                                      "menu":  {
+                                                                   "VICTORY_RENDER_SCALE":  "0.58",
+                                                                   "VICTORY_OWN_UPSCALER":  "1"
+                                                               },
+                                                      "set":  {
+                                                                  "render_scale":  "0.58",
+                                                                  "own_upscaler":  "1"
+                                                              }
+                                                  },
+                                                  {
+                                                      "label":  "0.5 (FASTEST)",
+                                                      "menu":  {
+                                                                   "VICTORY_RENDER_SCALE":  "0.5",
+                                                                   "VICTORY_OWN_UPSCALER":  "1"
+                                                               },
+                                                      "set":  {
+                                                                  "render_scale":  "0.5",
+                                                                  "own_upscaler":  "1"
+                                                              }
+                                                  }
+                                              ],
+                                  "tip":  "VICTORY_RENDER_SCALE: the scene size as a share of the picture, with our upscaler. 1.0 closes the game on Series S, so it is not offered. Series S only. Applies at the next start."
+                              },
+                              {
+                                  "label":  "DLSS MODEL",
+                                  "gray":  true,
+                                  "options":  [
+                                                  "dlss_model"
+                                              ],
+                                  "tip":  "NOT IMPLEMENTED: there is no DLSS to pick a model for. Nothing here changes or saves anything."
+                              },
+                              {
+                                  "label":  "LIGHT ESTIMATE",
+                                  "live":  false,
+                                  "only":  "",
+                                  "options":  [
+                                                  "ambient_stand_in"
+                                              ],
+                                  "vars":  [
+                                               "VICTORY_AMBIENT"
+                                           ],
+                                  "choices":  [
+                                                  {
+                                                      "label":  "0.8",
+                                                      "menu":  {
+                                                                   "VICTORY_AMBIENT":  "0.8"
+                                                               },
+                                                      "set":  {
+                                                                  "ambient_stand_in":  "0.8"
+                                                              }
+                                                  },
+                                                  {
+                                                      "label":  "1",
+                                                      "menu":  {
+                                                                   "VICTORY_AMBIENT":  "1"
+                                                               },
+                                                      "set":  {
+                                                                  "ambient_stand_in":  "1"
+                                                              }
+                                                  },
+                                                  {
+                                                      "label":  "0.5",
+                                                      "menu":  {
+                                                                   "VICTORY_AMBIENT":  "0.5"
+                                                               },
+                                                      "set":  {
+                                                                  "ambient_stand_in":  "0.5"
+                                                              }
+                                                  },
+                                                  {
+                                                      "label":  "OFF",
+                                                      "menu":  {
+                                                                   "VICTORY_AMBIENT":  ""
+                                                               },
+                                                      "set":  {
+                                                                  "ambient_stand_in":  "0"
+                                                              }
+                                                  }
+                                              ],
+                                  "tip":  "VICTORY_AMBIENT: the estimate of indirect light. OFF removes it, even a flat light of the start screen. Applies at the next start."
+                              },
+                              {
+                                  "label":  "REFLECTION ESTIMATE",
+                                  "live":  false,
+                                  "only":  "",
+                                  "options":  [
+                                                  "ambient_specular"
+                                              ],
+                                  "vars":  [
+                                               "VICTORY_AMBIENT_SPECULAR"
+                                           ],
+                                  "choices":  [
+                                                  {
+                                                      "label":  "ON",
+                                                      "menu":  {
+                                                                   "VICTORY_AMBIENT_SPECULAR":  "1"
+                                                               },
+                                                      "set":  {
+                                                                  "ambient_specular":  "1"
+                                                              }
+                                                  },
+                                                  {
+                                                      "label":  "OFF",
+                                                      "menu":  {
+                                                                   "VICTORY_AMBIENT_SPECULAR":  ""
+                                                               },
+                                                      "set":  {
+                                                                  "ambient_specular":  ""
+                                                              }
+                                                  }
+                                              ],
+                                  "tip":  "VICTORY_AMBIENT_SPECULAR: a stand-in for reflections whose rays found nothing (less blue, less bright). Applies at the next start."
+                              },
+                              {
+                                  "label":  "FOG CAP",
+                                  "live":  false,
+                                  "only":  "",
+                                  "options":  [
+                                                  "fog_cap"
+                                              ],
+                                  "vars":  [
+                                               "VICTORY_AMBIENT_AIR"
+                                           ],
+                                  "choices":  [
+                                                  {
+                                                      "label":  "1.5",
+                                                      "menu":  {
+                                                                   "VICTORY_AMBIENT_AIR":  "1.5"
+                                                               },
+                                                      "set":  {
+                                                                  "fog_cap":  "1.5"
+                                                              }
+                                                  },
+                                                  {
+                                                      "label":  "1",
+                                                      "menu":  {
+                                                                   "VICTORY_AMBIENT_AIR":  "1"
+                                                               },
+                                                      "set":  {
+                                                                  "fog_cap":  "1"
+                                                              }
+                                                  },
+                                                  {
+                                                      "label":  "2",
+                                                      "menu":  {
+                                                                   "VICTORY_AMBIENT_AIR":  "2"
+                                                               },
+                                                      "set":  {
+                                                                  "fog_cap":  "2"
+                                                              }
+                                                  },
+                                                  {
+                                                      "label":  "NONE",
+                                                      "menu":  {
+                                                                   "VICTORY_AMBIENT_AIR":  ""
+                                                               },
+                                                      "set":  {
+                                                                  "fog_cap":  ""
+                                                              }
+                                                  }
+                                              ],
+                                  "tip":  "VICTORY_AMBIENT_AIR: caps the fog light at a multiple of the light around it. NONE: the game\u0027s own. Applies at the next start."
+                              },
+                              {
+                                  "label":  "RAY TRACING (SLOW, BROKEN)",
+                                  "live":  false,
+                                  "only":  "",
+                                  "options":  [
+                                                  "bvh_builder"
+                                              ],
+                                  "vars":  [
+                                               "VICTORY_BVH_BUILDER"
+                                           ],
+                                  "choices":  [
+                                                  {
+                                                      "label":  "OFF",
+                                                      "menu":  {
+                                                                   "VICTORY_BVH_BUILDER":  ""
+                                                               },
+                                                      "set":  {
+                                                                  "bvh_builder":  ""
+                                                              }
+                                                  },
+                                                  {
+                                                      "label":  "ON",
+                                                      "menu":  {
+                                                                   "VICTORY_BVH_BUILDER":  "1"
+                                                               },
+                                                      "set":  {
+                                                                  "bvh_builder":  "1"
+                                                              }
+                                                  }
+                                              ],
+                                  "tip":  "VICTORY_BVH_BUILDER: real ray tracing. Slow, and broken on most PCs. Keep it off. Applies at the next start."
+                              },
+                              {
+                                  "label":  "WATER LIGHT",
+                                  "live":  false,
+                                  "only":  "",
+                                  "options":  [
+                                                  "water_skip"
+                                              ],
+                                  "vars":  [
+                                               "VICTORY_WATER_SKIP"
+                                           ],
+                                  "choices":  [
+                                                  {
+                                                      "label":  "ON",
+                                                      "menu":  {
+                                                                   "VICTORY_WATER_SKIP":  ""
+                                                               },
+                                                      "set":  {
+                                                                  "water_skip":  ""
+                                                              }
+                                                  },
+                                                  {
+                                                      "label":  "OFF (NO DARK BLOCKS)",
+                                                      "menu":  {
+                                                                   "VICTORY_WATER_SKIP":  "1"
+                                                               },
+                                                      "set":  {
+                                                                  "water_skip":  "1"
+                                                              }
+                                                  }
+                                              ],
+                                  "tip":  "VICTORY_WATER_SKIP: OFF leaves out the water light shaders (no dark blocks). ON runs them, blocks are possible. Applies at the next start."
+                              },
+                              {
+                                  "label":  "HEAT HAZE AND DECAL DEFRAG",
+                                  "live":  false,
+                                  "only":  "",
+                                  "options":  [
+                                                  "leave_out"
+                                              ],
+                                  "vars":  [
+                                               "VICTORY_LEAVE_OUT"
+                                           ],
+                                  "choices":  [
+                                                  {
+                                                      "label":  "LEFT OUT",
+                                                      "menu":  {
+                                                                   "VICTORY_LEAVE_OUT":  "02384a60fda6f2d0,731a39171b568298"
+                                                               },
+                                                      "set":  {
+                                                                  "leave_out":  "02384a60fda6f2d0,731a39171b568298"
+                                                              }
+                                                  },
+                                                  {
+                                                      "label":  "RUN (SLOWER, SMEARS)",
+                                                      "menu":  {
+                                                                   "VICTORY_LEAVE_OUT":  ""
+                                                               },
+                                                      "set":  {
+                                                                  "leave_out":  ""
+                                                              }
+                                                  }
+                                              ],
+                                  "tip":  "VICTORY_LEAVE_OUT: LEFT OUT skips those two shaders (faster, the haze may smear). Applies at the next start."
+                              },
+                              {
+                                  "label":  "EARLY DEPTH TEST",
+                                  "live":  false,
+                                  "only":  "",
+                                  "options":  [
+                                                  "early_depth"
+                                              ],
+                                  "vars":  [
+                                               "VICTORY_EARLY_DEPTH"
+                                           ],
+                                  "choices":  [
+                                                  {
+                                                      "label":  "OFF",
+                                                      "menu":  {
+                                                                   "VICTORY_EARLY_DEPTH":  ""
+                                                               },
+                                                      "set":  {
+                                                                  "early_depth":  "0"
+                                                              }
+                                                  },
+                                                  {
+                                                      "label":  "ON",
+                                                      "menu":  {
+                                                                   "VICTORY_EARLY_DEPTH":  "1"
+                                                               },
+                                                      "set":  {
+                                                                  "early_depth":  "1"
+                                                              }
+                                                  }
+                                              ],
+                                  "tip":  "VICTORY_EARLY_DEPTH: depth test before the pixel program. Every shader is translated again: a long next start (run the warm-up)."
+                              }
+                          ],
+                 "bindings":  [
+                                  {
+                                      "name":  "LeftUp",
+                                      "label":  "MOVE FORWARD",
+                                      "default":  "W"
+                                  },
+                                  {
+                                      "name":  "LeftDown",
+                                      "label":  "MOVE BACK",
+                                      "default":  "S"
+                                  },
+                                  {
+                                      "name":  "LeftLeft",
+                                      "label":  "MOVE LEFT",
+                                      "default":  "A"
+                                  },
+                                  {
+                                      "name":  "LeftRight",
+                                      "label":  "MOVE RIGHT",
+                                      "default":  "D"
+                                  },
+                                  {
+                                      "name":  "RT",
+                                      "label":  "RT (SHOOT, ACCELERATE)",
+                                      "default":  "LMB"
+                                  },
+                                  {
+                                      "name":  "LT",
+                                      "label":  "LT (AIM, BRAKE)",
+                                      "default":  "RMB"
+                                  },
+                                  {
+                                      "name":  "A",
+                                      "label":  "A (CONFIRM)",
+                                      "default":  "SHIFT, ENTER"
+                                  },
+                                  {
+                                      "name":  "B",
+                                      "label":  "B (BACK)",
+                                      "default":  "R, BACKSPACE"
+                                  },
+                                  {
+                                      "name":  "X",
+                                      "label":  "X",
+                                      "default":  "SPACE"
+                                  },
+                                  {
+                                      "name":  "Y",
+                                      "label":  "Y (CAR IN OR OUT)",
+                                      "default":  "F"
+                                  },
+                                  {
+                                      "name":  "LB",
+                                      "label":  "LB",
+                                      "default":  "TAB"
+                                  },
+                                  {
+                                      "name":  "RB",
+                                      "label":  "RB",
+                                      "default":  "Q"
+                                  },
+                                  {
+                                      "name":  "L3",
+                                      "label":  "LEFT STICK CLICK",
+                                      "default":  "CTRL"
+                                  },
+                                  {
+                                      "name":  "R3",
+                                      "label":  "RIGHT STICK CLICK",
+                                      "default":  "C"
+                                  },
+                                  {
+                                      "name":  "Menu",
+                                      "label":  "MENU",
+                                      "default":  "ESC"
+                                  },
+                                  {
+                                      "name":  "View",
+                                      "label":  "VIEW",
+                                      "default":  "V"
+                                  },
+                                  {
+                                      "name":  "DpadUp",
+                                      "label":  "D-PAD UP",
+                                      "default":  "UP"
+                                  },
+                                  {
+                                      "name":  "DpadDown",
+                                      "label":  "D-PAD DOWN",
+                                      "default":  "DOWN"
+                                  },
+                                  {
+                                      "name":  "DpadLeft",
+                                      "label":  "D-PAD LEFT",
+                                      "default":  "LEFT"
+                                  },
+                                  {
+                                      "name":  "DpadRight",
+                                      "label":  "D-PAD RIGHT",
+                                      "default":  "RIGHT"
+                                  },
+                                  {
+                                      "name":  "MouseSensitivity",
+                                      "label":  "MOUSE SENSITIVITY",
+                                      "default":  "1.0"
+                                  }
+                              ]
+             }
+}

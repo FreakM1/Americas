@@ -169,13 +169,6 @@ enum Console {
 
 fn main() -> Result<()> {
     victory_core::logging::init("info");
-    // The launcher is the only source of settings: an old menu-settings.txt from the
-    // removed F1 menu is left where it is and not read.
-    if std::env::var_os("LOCALAPPDATA")
-        .is_some_and(|base| std::path::Path::new(&base).join("VIctory").join("menu-settings.txt").exists())
-    {
-        eprintln!("menu-settings.txt found and ignored: the launcher is the only source of settings");
-    }
     // The audio recorder `run` starts for `VICTORY_AUDIO_CAPTURE`.
     #[cfg(all(windows, feature = "diagnostics"))]
     if victory_hle::modules::audio::capture::child() {
@@ -220,9 +213,15 @@ fn main() -> Result<()> {
             }
             translate::run(paths, validate, pipelines, list, jobs)
         }
-        Command::Shaders { paths, jobs } => translate::precompile(paths, jobs),
+        Command::Shaders { paths, jobs } => {
+            apply_menu_settings(false);
+            translate::precompile(paths, jobs)
+        }
         #[cfg(windows)]
-        Command::Warm { jobs, limit, again, used, these } => warm::run(jobs, limit, again, used, these),
+        Command::Warm { jobs, limit, again, used, these } => {
+            apply_menu_settings(false);
+            warm::run(jobs, limit, again, used, these)
+        }
         Command::Run {
             exe,
             unimplemented,
@@ -232,12 +231,36 @@ fn main() -> Result<()> {
             title_args,
         } => {
             victory_hle::runtime::set_title_args(title_args);
+            // The F1 menu's saved choices win over the start screen's, and over `--console`.
+            let console = if apply_menu_settings(matches!(console, Console::SeriesS)) { Console::SeriesS } else { Console::SeriesX };
             run::run(&exe, unimplemented, strict, execute, console)
         }
         #[cfg(all(windows, feature = "diagnostics"))]
         Command::Replay(options) => replay::run(options),
         Command::Config => show_config(),
     }
+}
+
+/// Applies the choices the in-game F1 menu saved (`%LOCALAPPDATA%\VIctory\menu-settings.txt`) over
+/// the environment the launcher made: menu F1 > start screen. Only the menu's own variables are
+/// applied (`victory_hle::menu_settings::KEYS`). Returns whether the console is the Series S
+/// (the file's `VICTORY_MENU_CONSOLE`, else `series_s`, the command line's). Called first thing in
+/// `run`, `warm` and `shaders`, before this process starts a thread of its own.
+fn apply_menu_settings(series_s: bool) -> bool {
+    // SAFETY: the environment is changed here, before anything else of ours reads it from another thread.
+    let done = unsafe { victory_hle::menu_settings::apply(series_s) };
+    if !done.applied.is_empty() {
+        let names: Vec<String> = done
+            .applied
+            .iter()
+            .map(|(k, v)| if v.is_empty() { format!("{k} removed") } else { format!("{k}={v}") })
+            .collect();
+        eprintln!("In-game menu overrides applied over the start screen ({}): {}", names.len(), names.join(", "));
+    }
+    for why in &done.ignored {
+        eprintln!("In-game menu overrides: ignored {why}");
+    }
+    done.series_s
 }
 
 fn show_config() -> Result<()> {

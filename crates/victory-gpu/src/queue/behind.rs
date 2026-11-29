@@ -767,6 +767,8 @@ fn started() -> bool {
             // SAFETY: this thread's own priority.
             unsafe { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_ABOVE_NORMAL) };
             crate::cores::keep_on_fast_cores("victory-submit");
+            // `VICTORY_SUBMIT_PRIORITY` (-2..2; unset: above normal, as before).
+            crate::loop2::set_priority("VICTORY_SUBMIT_PRIORITY", 1, 1);
             OURS.set(true);
             let ended = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| LANE.serve()));
             if ended.is_err() {

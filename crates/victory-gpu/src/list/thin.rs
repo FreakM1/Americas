@@ -153,6 +153,9 @@ impl Front {
         if self.closed {
             return;
         }
+        if let Some(recording) = &self.recording {
+            recording.closed_at.store(crate::loop2::now_us(), Relaxed);
+        }
         self.put(CLOSE, &[]);
         self.closed = true;
         self.hand_over();
@@ -185,6 +188,11 @@ pub(crate) struct Recording {
     done: AtomicBool,
     moved: Condvar,
     abandoned: AtomicBool,
+    /// When the title closed the list (`crate::loop2::now_us`; 0: not yet).
+    closed_at: AtomicU64,
+    /// The last call translated asked for a wait for every earlier shader
+    /// write, and only calls of a state came since (`VICTORY_UAV_DEDUP`).
+    uav_open: AtomicBool,
 }
 
 #[derive(Default)]
@@ -208,6 +216,8 @@ impl Recording {
             done: AtomicBool::new(false),
             moved: Condvar::new(),
             abandoned: AtomicBool::new(false),
+            closed_at: AtomicU64::new(0),
+            uav_open: AtomicBool::new(false),
         }
     }
 
@@ -243,13 +253,14 @@ impl Recording {
                 (chunk, inner.back as This)
             };
             let began = std::time::Instant::now();
-            let (calls, closed) = translate(back, &chunk, || self.abandoned.load(Acquire));
+            let (calls, closed) = translate(back, &chunk, &self.uav_open, || self.abandoned.load(Acquire));
             STATS[0].fetch_add(calls, Relaxed);
             STATS[1].fetch_add(began.elapsed().as_micros() as u64, Relaxed);
             let mut inner = held(&self.inner);
             inner.kept.push(chunk);
             if closed {
                 inner.closed = true;
+                crate::loop2::translated(self.closed_at.load(Relaxed));
                 let kept = std::mem::take(&mut inner.kept);
                 self.done.store(true, Release);
                 self.moved.notify_all();
@@ -304,19 +315,33 @@ fn start() {
     for i in 0..threads {
         let worker = move || {
             crate::cores::keep_many_on_fast_cores("victory-list");
+            // `VICTORY_THIN_PRIORITY` (-2..2; unset: the thread's own, as before).
+            crate::loop2::set_priority("VICTORY_THIN_PRIORITY", 0, 0);
             crate::queue::no_drain_here();
             loop {
+                // `VICTORY_THIN_ACTIVE=<n>`: no more than n of the threads run a stream at once
+                // (the gate lets all in unless it is set). A place is taken under the lock of the
+                // line and given back under it, so a thread that finds the line full and goes to
+                // sleep is woken by the one that leaves.
+                let gate = crate::loop6::gate();
                 let recording = {
                     let mut ready = held(&READY);
                     loop {
-                        match ready.pop_front() {
-                            Some(r) => break r,
-                            None => ready = WORK.wait(ready).unwrap_or_else(|e| e.into_inner()),
+                        if !ready.is_empty() && gate.enter() {
+                            break ready.pop_front().expect("not empty");
                         }
+                        ready = WORK.wait(ready).unwrap_or_else(|e| e.into_inner());
                     }
                 };
                 if std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| recording.run())).is_err() {
                     crate::host::fail(format_args!("a thread that translates lists panicked"));
+                }
+                if gate.limited() {
+                    gate.leave();
+                    let ready = held(&READY);
+                    if !ready.is_empty() {
+                        WORK.notify_one();
+                    }
                 }
             }
         };
@@ -547,7 +572,10 @@ extern "system" fn barrier(this: This, count: u32, barriers: *const Barrier) -> 
     }
     0
 }
-extern "system" fn barrier_groups(this: This, count: u32, _groups: *const u8) {
+extern "system" fn barrier_groups(this: This, count: u32, groups: *const u8) {
+    if crate::loop2::barrier_log() {
+        crate::loop2::note_groups(count, groups);
+    }
     front(this).put(BARRIER_GROUPS, &[u64::from(count)]);
 }
 extern "system" fn viewports(this: This, count: u32, items: *const D3D12_VIEWPORT) {
@@ -680,16 +708,86 @@ extern "system" fn copy_texture_region_x(
 
 /// Makes the calls of a stream on `list`: how many, and whether the last one
 /// closed it. Once `left` says so only what must not be lost is done.
-fn translate(list: This, stream: &[u64], left: impl Fn() -> bool) -> (u64, bool) {
+fn translate(list: This, stream: &[u64], uav: &AtomicBool, left: impl Fn() -> bool) -> (u64, bool) {
     let (mut i, mut calls, mut closed) = (0, 0, false);
     let mut skip = left();
+    let (profile, dedup) = (crate::loop2::thin_ops(), crate::loop2::uav_dedup());
+    let (state_dedup, mut cache) = (crate::loop2::state_dedup(), StateCache::default());
+    // `VICTORY_ROOT_DEDUP=1`: a call that sets what the call before it on the same place set is
+    // left out (counted too with the profile on). The memory of it is the thread's, kept
+    // between streams so that it allocates nothing once warm; it starts empty each stream.
+    let root_on = crate::loop6::root_dedup();
+    let root_count = root_on || crate::loop6::profile();
+    let mut roots = if root_count { ROOTS.take() } else { RootCache::default() };
+    if root_count {
+        roots.forget();
+    }
+    // Counted here and added up when the stream ends: an atomic that every translating thread
+    // adds to, at every call, is a cache line they fight for.
+    let (mut uav_asked, mut uav_again, mut uav_left, mut state_seen, mut state_left, mut root_seen, mut root_left) =
+        (0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64);
+    let mut kinds = [0u32; crate::loop2::OPS];
+    // The call being translated and when it began (`VICTORY_THIN_OPS`): each
+    // takes the time up to the next one's turn.
+    let mut began: Option<(u64, std::time::Instant)> = None;
     while i < stream.len() {
         let (op, len) = (stream[i] & 0xffff, (stream[i] >> 16) as usize);
         let w = &stream[i + 1..i + 1 + len];
         i += 1 + len;
         calls += 1;
+        if let Some(k) = kinds.get_mut(op as usize) {
+            *k += 1;
+        }
+        if profile {
+            let now = std::time::Instant::now();
+            if let Some((was, at)) = began.replace((op, now)) {
+                crate::loop2::op_done(was, (now - at).as_nanos() as u64);
+            }
+        }
         if calls % 64 == 0 {
             skip = left();
+        }
+        if op != UPLOAD && !(skip && op != CLOSE && op != RESET) {
+            // A wait for every earlier shader write that directly repeats the
+            // one before records nothing (`VICTORY_UAV_DEDUP=1`); its state's
+            // part is done as it was.
+            let mut open = uav.load(Relaxed);
+            let first = w.first().copied().unwrap_or(0);
+            let (asked, repeats) = (uav_wait(op, first), uav_repeats(&mut open, op, first));
+            uav.store(open, Relaxed);
+            uav_asked += u64::from(asked);
+            if repeats {
+                uav_again += 1;
+                if dedup {
+                    uav_left += 1;
+                    super::wait_repeated(list);
+                    continue;
+                }
+            }
+        }
+        if state_dedup && !(skip && op != CLOSE && op != RESET) && op != UPLOAD {
+            let cached = StateCache::cached(op);
+            let repeats = cache.repeats(op, w);
+            state_seen += u64::from(cached);
+            if repeats {
+                state_left += 1;
+                continue;
+            }
+        }
+        if root_count && !(skip && op != CLOSE && op != RESET) {
+            match roots.step(op, w) {
+                Some(repeats) => {
+                    root_seen += 1;
+                    if repeats {
+                        root_left += 1;
+                        if root_on {
+                            continue;
+                        }
+                    }
+                }
+                None if op == RESET || op == CLOSE => roots.forget(),
+                None => {}
+            }
         }
         if op == UPLOAD {
             // SAFETY: made by `allocate_upload`, named once.
@@ -782,7 +880,219 @@ fn translate(list: This, stream: &[u64], left: impl Fn() -> bool) -> (u64, bool)
             _ => {}
         }
     }
+    if let Some((was, at)) = began {
+        crate::loop2::op_done(was, at.elapsed().as_nanos() as u64);
+    }
+    for (total, n) in [
+        (&crate::loop2::UAV[0], uav_asked),
+        (&crate::loop2::UAV[1], uav_again),
+        (&crate::loop2::UAV[2], uav_left),
+        (&crate::loop2::STATE[0], state_seen),
+        (&crate::loop2::STATE[1], state_left),
+        (&crate::loop6::ROOT[0], root_seen),
+        (&crate::loop6::ROOT[1], root_left),
+    ] {
+        if n != 0 {
+            total.fetch_add(n, Relaxed);
+        }
+    }
+    crate::loop6::add_calls(&kinds);
+    if root_count {
+        ROOTS.set(roots);
+    }
     (calls, closed)
+}
+
+thread_local! {
+    /// The root-argument memory of the translating thread, kept between streams.
+    static ROOTS: std::cell::Cell<RootCache> = std::cell::Cell::new(RootCache::default());
+}
+
+/// Where `VICTORY_ROOT_DEDUP` remembers a call: a root parameter of the graphics or the compute
+/// side (64 each), the pipeline, the index buffer, the vertex buffers.
+const ROOT_KEYS: usize = 131;
+
+/// What was set last in each place of the draw state a stream's calls write, to leave out a call
+/// that sets the same again (`VICTORY_ROOT_DEDUP=1`).
+///
+/// Why it is the same as making the call: the draw state of a list (`crate::draw::State`) is
+/// written by these calls alone (the pipeline, one place per root parameter and side, the index
+/// buffer, the vertex slots); a call that sets what the call right before it on the same place
+/// set leaves the state as it was. For the vertex buffers the place is all of them (any call
+/// replaces the memory, so a repeat is of the call just before), for a root parameter it is the
+/// parameter (a table, a constant, constants, a view all replace the memory of their parameter),
+/// so a call that is not the very last on its place is never taken for a repeat. A reset or a
+/// close forgets it all, and so does the start of every stream. The descriptor heaps are not looked
+/// at (the bind may lend one, which a repeat of the call would take back).
+#[derive(Default)]
+struct RootCache {
+    epoch: u64,
+    last: Vec<Last>,
+}
+
+#[derive(Default)]
+struct Last {
+    /// The epoch it was written in (it counts only in the cache's own).
+    epoch: u64,
+    op: u64,
+    words: Vec<u64>,
+}
+
+impl RootCache {
+    /// Everything is unknown from here on.
+    fn forget(&mut self) {
+        self.epoch += 1;
+        if self.last.is_empty() {
+            self.last.resize_with(ROOT_KEYS, Last::default);
+        }
+    }
+
+    /// The place `op` with `w` writes, if it is one of these.
+    fn key(op: u64, w: &[u64]) -> Option<usize> {
+        let side = |compute: bool, slot: u64| (slot < 64).then(|| usize::from(compute) * 64 + slot as usize);
+        let first = w.first().copied().unwrap_or(0);
+        let is = |p: Plain| op == p as u64;
+        if is(Plain::COMPUTE_TABLE) || is(Plain::COMPUTE_CONSTANT) || is(Plain::COMPUTE_VIEW) {
+            side(true, first)
+        } else if is(Plain::GRAPHICS_TABLE) || is(Plain::GRAPHICS_CONSTANT) || is(Plain::GRAPHICS_VIEW) {
+            side(false, first)
+        } else if op == COMPUTE_CONSTANTS {
+            side(true, first & 0xffff_ffff)
+        } else if op == GRAPHICS_CONSTANTS {
+            side(false, first & 0xffff_ffff)
+        } else if is(Plain::SET_PIPELINE) {
+            Some(128)
+        } else if op == INDEX_BUFFER {
+            Some(129)
+        } else if op == VERTEX_BUFFERS {
+            Some(130)
+        } else {
+            None
+        }
+    }
+
+    /// For a call of one of the kinds: whether it repeats the last on its place (which it is
+    /// noted as, then); `None` for any other call.
+    fn step(&mut self, op: u64, w: &[u64]) -> Option<bool> {
+        let key = Self::key(op, w)?;
+        if self.last.is_empty() {
+            self.forget();
+        }
+        let at = &mut self.last[key];
+        if at.epoch == self.epoch && at.op == op && at.words == w {
+            return Some(true);
+        }
+        at.epoch = self.epoch;
+        at.op = op;
+        at.words.clear();
+        at.words.extend_from_slice(w);
+        Some(false)
+    }
+}
+
+/// Whether the call of `op` (`first` its first word: a count for barrier
+/// groups) asks for a wait for every earlier shader write: the title's barrier
+/// groups (some) and its syncs.
+fn uav_wait(op: u64, first: u64) -> bool {
+    (op == BARRIER_GROUPS && first > 0) || op == Plain::SYNC as u64
+}
+
+/// Whether the call of `op` only sets a state of the list: nothing the card
+/// runs is recorded by it, so no shader writes come of it that a wait would be
+/// for.
+fn only_state(op: u64) -> bool {
+    op < 64 && ONLY_STATE >> op & 1 != 0
+}
+
+/// The kinds of call that only set a state, as bits by number (every number is below 64; a test
+/// checks it against the list it was made from).
+const ONLY_STATE: u64 = {
+    use Plain::*;
+    let all = [
+        TOPOLOGY as u64, STENCIL_REF as u64, DEPTH_BOUNDS as u64, COMPUTE_TABLE as u64, GRAPHICS_TABLE as u64,
+        COMPUTE_CONSTANT as u64, GRAPHICS_CONSTANT as u64, COMPUTE_VIEW as u64, GRAPHICS_VIEW as u64, SET_PIPELINE as u64,
+        VIEWPORTS, SCISSORS, BLEND_FACTOR, HEAPS, COMPUTE_CONSTANTS, GRAPHICS_CONSTANTS, INDEX_BUFFER, VERTEX_BUFFERS, UPLOAD,
+    ];
+    let (mut bits, mut i) = (0u64, 0);
+    while i < all.len() {
+        bits |= 1 << all[i];
+        i += 1;
+    }
+    bits
+};
+
+/// What a stream's translation has set on the host list that a call of the title may set again
+/// to the same value (`VICTORY_STATE_DEDUP=1`). A kind of call stays remembered over the calls
+/// that set states and over plain draws and dispatches; anything else (a pass of ours that
+/// sets the same states itself: an indirect call, a copy through a helper pipeline; a reset; a
+/// wait that cuts the list; targets) forgets all of it. It lives for one stream, so the first
+/// call of each is always made.
+#[derive(Default)]
+struct StateCache {
+    seen: Vec<(u64, Vec<u64>)>,
+}
+
+impl StateCache {
+    /// Whether the call of `op` with `w` repeats the last such call; moves the cache on.
+    fn repeats(&mut self, op: u64, w: &[u64]) -> bool {
+        if !Self::cached(op) {
+            if !Self::kept(op) {
+                self.seen.clear();
+            }
+            return false;
+        }
+        match self.seen.iter_mut().find(|(o, _)| *o == op) {
+            Some((_, old)) if old.as_slice() == w => true,
+            Some((_, old)) => {
+                old.clear();
+                old.extend_from_slice(w);
+                false
+            }
+            None => {
+                self.seen.push((op, w.to_vec()));
+                false
+            }
+        }
+    }
+
+    fn cached(op: u64) -> bool {
+        [Plain::TOPOLOGY as u64, Plain::STENCIL_REF as u64, Plain::DEPTH_BOUNDS as u64, VIEWPORTS, SCISSORS, BLEND_FACTOR].contains(&op)
+    }
+
+    fn kept(op: u64) -> bool {
+        use Plain::*;
+        only_state(op) || [DRAW, DRAW_INDEXED, DISPATCH, DISPATCH_X].map(|p| p as u64).contains(&op)
+    }
+}
+
+
+/// earlier shader write. Moves it on by `op`; whether `op` is a wait that
+/// directly repeats that one (the card has nothing written since the first to
+/// wait for: it would run behind it all the same).
+fn uav_repeats(open: &mut bool, op: u64, first: u64) -> bool {
+    if uav_wait(op, first) {
+        return std::mem::replace(open, true);
+    }
+    if !only_state(op) {
+        *open = false;
+    }
+    false
+}
+
+/// The names of the kinds of call, by the numbers of [`translate`]'s ops
+/// (`VICTORY_THIN_OPS`).
+const NAMES: [&str; 45] = [
+    "topology", "stencil_ref", "depth_bounds", "compute_table", "graphics_table", "compute_constant", "graphics_constant",
+    "compute_view", "graphics_view", "set_pipeline", "draw", "draw_indexed", "dispatch", "dispatch_x", "dispatch_mesh",
+    "dispatch_mesh_x", "copy_buffer", "copy_resource", "copy_resource_x", "copy_memory", "resolve", "resolve_queries",
+    "execute_indirect", "write32", "write64", "wait_value", "wait_value64", "sync", "reset", "close", "upload", "barrier",
+    "barrier_groups", "viewports", "scissors", "blend_factor", "heaps", "compute_constants", "graphics_constants",
+    "index_buffer", "vertex_buffers", "targets", "clear_rtv", "clear_dsv", "copy_texture",
+];
+
+/// [`NAMES`], for the log.
+pub(crate) fn op_names() -> &'static [&'static str] {
+    &NAMES
 }
 
 /// The table of a list whose calls are written down: that of the others with
@@ -899,6 +1209,50 @@ mod tests {
         assert!(at::<u32>(&w[1..], 2, 0).is_null());
     }
 
+    /// The names of the kinds of call stand at their numbers.
+    #[test]
+    fn the_names_stand_at_the_numbers_of_the_calls() {
+        assert_eq!(NAMES.len() as u64, COPY_TEXTURE + 1);
+        assert_eq!(NAMES[Plain::TOPOLOGY as usize], "topology");
+        assert_eq!(NAMES[Plain::DRAW_INDEXED as usize], "draw_indexed");
+        assert_eq!(NAMES[Plain::EXECUTE_INDIRECT as usize], "execute_indirect");
+        assert_eq!(NAMES[Plain::SYNC as usize], "sync");
+        assert_eq!(NAMES[RESET as usize], "reset");
+        assert_eq!(NAMES[UPLOAD as usize], "upload");
+        assert_eq!(NAMES[BARRIER_GROUPS as usize], "barrier_groups");
+        assert_eq!(NAMES[VIEWPORTS as usize], "viewports");
+        assert_eq!(NAMES[TARGETS as usize], "targets");
+        assert_eq!(NAMES[COPY_TEXTURE as usize], "copy_texture");
+    }
+
+    /// A wait for every earlier shader write repeats the one before only if
+    /// no call but those of a state came between.
+    #[test]
+    fn a_wait_repeats_only_over_calls_of_a_state() {
+        let mut open = false;
+        // The first is asked for; a state; the second repeats it.
+        assert!(!uav_repeats(&mut open, BARRIER_GROUPS, 2));
+        assert!(!uav_repeats(&mut open, Plain::GRAPHICS_TABLE as u64, 7));
+        assert!(!uav_repeats(&mut open, VIEWPORTS, 1));
+        assert!(uav_repeats(&mut open, Plain::SYNC as u64, 0));
+        assert!(uav_repeats(&mut open, BARRIER_GROUPS, 1));
+        // A draw (or anything that is not a state) ends it.
+        assert!(!uav_repeats(&mut open, Plain::DRAW_INDEXED as u64, 3));
+        assert!(!uav_repeats(&mut open, BARRIER_GROUPS, 1));
+        assert!(!uav_repeats(&mut open, Plain::DISPATCH as u64, 1));
+        assert!(!uav_repeats(&mut open, Plain::SYNC as u64, 0));
+        // A barrier group of no barriers is no wait, and ends it too.
+        assert!(!uav_repeats(&mut open, BARRIER_GROUPS, 0));
+        assert!(!uav_repeats(&mut open, BARRIER_GROUPS, 1));
+        // Targets, copies and clears are work (or may record some).
+        for op in [TARGETS, CLEAR_RTV, CLEAR_DSV, COPY_TEXTURE, BARRIER, RESET, CLOSE, Plain::COPY_BUFFER as u64, Plain::EXECUTE_INDIRECT as u64, Plain::WRITE32 as u64] {
+            uav_repeats(&mut open, Plain::SYNC as u64, 0);
+            assert!(open, "{op}");
+            assert!(!uav_repeats(&mut open, op, 0), "{op}");
+            assert!(!open, "{op}");
+        }
+    }
+
     /// A view's record is the one at the call, also if its slot is written
     /// again right after.
     #[test]
@@ -908,5 +1262,274 @@ mod tests {
         slot[1] = 99;
         assert_eq!(kept[1], 2);
         assert_eq!(record(0), [0; RECORD]);
+    }
+
+    /// What `crate::draw::State` keeps of the calls `VICTORY_ROOT_DEDUP` looks at (the same
+    /// rules, written again here: `set`, `set_constants`, `set_vertex_buffers`...).
+    #[derive(Clone, PartialEq, Debug, Default)]
+    enum Root {
+        #[default]
+        None,
+        Table(u64),
+        View(u64),
+        Constants(Vec<u32>),
+    }
+
+    #[derive(Clone, PartialEq, Debug)]
+    struct Model {
+        roots: [Vec<Root>; 2],
+        pipeline: u64,
+        index: [u64; 3],
+        vertex: [[u64; 2]; 32],
+    }
+
+    impl Model {
+        fn new(pipeline: u64) -> Self {
+            Model { roots: Default::default(), pipeline, index: [0; 3], vertex: [[0; 2]; 32] }
+        }
+
+        fn root(&mut self, compute: bool, slot: usize, root: Root) {
+            let roots = &mut self.roots[usize::from(compute)];
+            if roots.len() <= slot {
+                roots.resize(slot + 1, Root::None);
+            }
+            roots[slot] = root;
+        }
+
+        fn constants(&mut self, compute: bool, slot: usize, values: &[u32], offset: usize) {
+            if !matches!(self.roots[usize::from(compute)].get(slot), Some(Root::Constants(_))) {
+                self.root(compute, slot, Root::Constants(Vec::new()));
+            }
+            if let Root::Constants(c) = &mut self.roots[usize::from(compute)][slot] {
+                let end = offset + values.len();
+                if c.len() < end {
+                    c.resize(end, 0);
+                }
+                c[offset..end].copy_from_slice(values);
+            }
+        }
+
+        fn apply(&mut self, op: u64, w: &[u64]) {
+            use Plain::*;
+            let is = |p: Plain| op == p as u64;
+            if is(COMPUTE_TABLE) || is(GRAPHICS_TABLE) {
+                self.root(is(COMPUTE_TABLE), w[0] as usize, Root::Table(w[1]));
+            } else if is(COMPUTE_VIEW) || is(GRAPHICS_VIEW) {
+                self.root(is(COMPUTE_VIEW), w[0] as usize, Root::View(w[1]));
+            } else if is(COMPUTE_CONSTANT) || is(GRAPHICS_CONSTANT) {
+                self.constants(is(COMPUTE_CONSTANT), w[0] as usize, &[w[1] as u32], w[2] as usize);
+            } else if op == COMPUTE_CONSTANTS || op == GRAPHICS_CONSTANTS {
+                let (slot, offset, count) = ((w[0] & 0xffff_ffff) as usize, (w[0] >> 32) as usize, w[1] as usize);
+                let values: Vec<u32> = (0..count).map(|i| (w[2 + i / 2] >> (32 * (i % 2))) as u32).collect();
+                self.constants(op == COMPUTE_CONSTANTS, slot, &values, offset);
+            } else if is(SET_PIPELINE) {
+                self.pipeline = w[0];
+            } else if op == INDEX_BUFFER {
+                self.index = if w[0] != 0 { [w[1], w[2], 1] } else { [0; 3] };
+            } else if op == VERTEX_BUFFERS {
+                let (start, count) = ((w[0] & 0xffff_ffff) as usize, (w[0] >> 32) as usize);
+                for i in 0..count {
+                    if let Some(v) = self.vertex.get_mut(start + i) {
+                        *v = if w[1] != 0 { [w[2 + 2 * i], w[3 + 2 * i]] } else { [0; 2] };
+                    }
+                }
+            }
+        }
+    }
+
+    fn pack(values: &[u32]) -> Vec<u64> {
+        values.chunks(2).map(|c| u64::from(c[0]) | u64::from(c.get(1).copied().unwrap_or(0)) << 32).collect()
+    }
+
+    /// A stream of calls (of every kind the cache looks at, and some it does not), made from a
+    /// small set of values so that repeats are common.
+    fn calls(seed: u64, n: usize) -> Vec<(u64, Vec<u64>)> {
+        let mut x = seed | 1;
+        let mut next = move |m: u64| {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            x % m
+        };
+        let mut out = Vec::new();
+        for _ in 0..n {
+            let slot = [0u64, 1, 2, 3, 70][next(5) as usize];
+            let call = match next(14) {
+                0 => (Plain::COMPUTE_TABLE as u64, vec![slot, next(3)]),
+                1 => (Plain::GRAPHICS_TABLE as u64, vec![slot, next(3)]),
+                2 => (Plain::GRAPHICS_VIEW as u64, vec![slot, next(3)]),
+                3 => (Plain::COMPUTE_VIEW as u64, vec![slot, next(3)]),
+                4 => (Plain::GRAPHICS_CONSTANT as u64, vec![slot, next(3), next(3)]),
+                5 => (Plain::COMPUTE_CONSTANT as u64, vec![slot, next(3), next(2)]),
+                6 | 7 => {
+                    let count = next(5);
+                    let values: Vec<u32> = (0..count).map(|_| next(2) as u32).collect();
+                    let mut w = vec![slot | next(3) << 32, count];
+                    w.extend(pack(&values));
+                    (if next(2) == 0 { GRAPHICS_CONSTANTS } else { COMPUTE_CONSTANTS }, w)
+                }
+                8 => (Plain::SET_PIPELINE as u64, vec![next(3)]),
+                9 => {
+                    let given = next(2);
+                    (INDEX_BUFFER, vec![given, next(2), next(2)])
+                }
+                10 => {
+                    let (start, count, given) = (next(3), next(3), next(3).min(1));
+                    let mut w = vec![start | count << 32, given];
+                    if given != 0 {
+                        w.extend((0..2 * count).map(|_| next(2)));
+                    }
+                    (VERTEX_BUFFERS, w)
+                }
+                11 => (VIEWPORTS, vec![1, next(2), 0, 0]),
+                12 => (Plain::DRAW as u64, vec![3, 1, 0, 0]),
+                _ => (RESET, vec![next(3)]),
+            };
+            out.push(call);
+        }
+        out
+    }
+
+    /// The draw state at every draw is the same with the calls that repeat the one before left
+    /// out as with all of them made, for streams of every shape.
+    #[test]
+    fn leaving_out_repeats_leaves_the_draw_state_as_it_was() {
+        let (mut left_out, mut made) = (0, 0);
+        for seed in 1..400u64 {
+            let (mut full, mut thin) = (Model::new(0), Model::new(0));
+            let mut cache = RootCache::default();
+            cache.forget();
+            for (op, w) in calls(seed * 0x9E37_79B9, 300) {
+                let repeats = cache.step(op, &w);
+                if op == RESET || op == CLOSE {
+                    cache.forget();
+                    (full, thin) = (Model::new(w[0]), Model::new(w[0]));
+                    continue;
+                }
+                full.apply(op, &w);
+                if repeats == Some(true) {
+                    left_out += 1;
+                } else {
+                    made += 1;
+                    thin.apply(op, &w);
+                }
+                if op == Plain::DRAW as u64 {
+                    assert_eq!(full, thin, "seed {seed}");
+                }
+            }
+            assert_eq!(full, thin, "seed {seed}, at the end");
+        }
+        assert!(left_out > 1000 && made > 1000, "the streams repeat a good deal and also differ ({left_out} {made})");
+    }
+
+    #[test]
+    fn a_call_is_a_repeat_only_of_the_last_on_its_place() {
+        let mut c = RootCache::default();
+        let (table, constants, view) = (Plain::GRAPHICS_TABLE as u64, GRAPHICS_CONSTANTS, Plain::GRAPHICS_VIEW as u64);
+        assert_eq!(c.step(table, &[1, 7]), Some(false));
+        assert_eq!(c.step(table, &[1, 7]), Some(true));
+        assert_eq!(c.step(table, &[2, 7]), Some(false), "another parameter");
+        assert_eq!(c.step(table, &[1, 7]), Some(true), "(the parameter 2 is another place)");
+        assert_eq!(c.step(constants, &[1, 1, 5]), Some(false), "constants replace the table of the parameter");
+        assert_eq!(c.step(table, &[1, 7]), Some(false), "so the table is set again");
+        assert_eq!(c.step(view, &[1, 7]), Some(false), "as is a view with the same number");
+        assert_eq!(c.step(Plain::COMPUTE_TABLE as u64, &[1, 7]), Some(false), "the compute side is another");
+        // The vertex buffers are one place: A, B, A is not a repeat.
+        let a = [0 | 2 << 32, 1, 1, 2, 3, 4];
+        let b = [1 | 1 << 32, 1, 9, 9];
+        assert_eq!(c.step(VERTEX_BUFFERS, &a), Some(false));
+        assert_eq!(c.step(VERTEX_BUFFERS, &b), Some(false));
+        assert_eq!(c.step(VERTEX_BUFFERS, &a), Some(false));
+        assert_eq!(c.step(VERTEX_BUFFERS, &a), Some(true));
+        // Parameters beyond 63, draws, viewports and the heaps are no places of its.
+        assert_eq!(c.step(table, &[64, 7]), None);
+        assert_eq!(c.step(Plain::DRAW as u64, &[3, 1, 0, 0]), None);
+        assert_eq!(c.step(HEAPS, &[0]), None);
+        assert_eq!(c.step(VIEWPORTS, &[1]), None);
+        // Forgotten, what was set is set again.
+        c.forget();
+        assert_eq!(c.step(VERTEX_BUFFERS, &a), Some(false));
+    }
+
+    /// The calls of every kind are counted by kind, in the numbers of the names.
+    #[test]
+    fn the_counts_by_kind_have_room_for_every_kind() {
+        assert!(NAMES.len() <= crate::loop2::OPS);
+    }
+
+    /// The bit set of the kinds that only set a state is the list it was made from.
+    #[test]
+    fn the_states_by_bits_are_the_states_by_list() {
+        use Plain::*;
+        let list: Vec<u64> = [TOPOLOGY as u64, STENCIL_REF as u64, DEPTH_BOUNDS as u64, COMPUTE_TABLE as u64, GRAPHICS_TABLE as u64, COMPUTE_CONSTANT as u64, GRAPHICS_CONSTANT as u64, COMPUTE_VIEW as u64, GRAPHICS_VIEW as u64, SET_PIPELINE as u64]
+            .into_iter()
+            .chain([VIEWPORTS, SCISSORS, BLEND_FACTOR, HEAPS, COMPUTE_CONSTANTS, GRAPHICS_CONSTANTS, INDEX_BUFFER, VERTEX_BUFFERS, UPLOAD])
+            .collect();
+        assert!(list.iter().all(|&op| op < 64));
+        for op in 0..200u64 {
+            assert_eq!(only_state(op), list.contains(&op), "{op}");
+        }
+        assert!(COPY_TEXTURE < 64, "the counts by kind and the bits have room for every kind");
+    }
+
+    /// `cargo test --release -p victory-gpu --features diagnostics --lib thin::tests::bench -- --ignored --nocapture`:
+    /// the cost per call of what loop 6 added to the translation of a stream, and the list it
+    /// replaced. (A relative measure; the title's streams are not these.)
+    #[test]
+    #[ignore]
+    fn bench_the_filters_of_a_stream() {
+        let stream = calls(7, 200_000);
+        let slow = |op: u64| {
+            use Plain::*;
+            [TOPOLOGY as u64, STENCIL_REF as u64, DEPTH_BOUNDS as u64, COMPUTE_TABLE as u64, GRAPHICS_TABLE as u64, COMPUTE_CONSTANT as u64, GRAPHICS_CONSTANT as u64, COMPUTE_VIEW as u64, GRAPHICS_VIEW as u64, SET_PIPELINE as u64]
+                .contains(&op)
+                || [VIEWPORTS, SCISSORS, BLEND_FACTOR, HEAPS, COMPUTE_CONSTANTS, GRAPHICS_CONSTANTS, INDEX_BUFFER, VERTEX_BUFFERS, UPLOAD].contains(&op)
+        };
+        let t = std::time::Instant::now();
+        let a = stream.iter().filter(|(op, _)| slow(std::hint::black_box(*op))).count();
+        let list = t.elapsed();
+        let t = std::time::Instant::now();
+        let b = stream.iter().filter(|(op, _)| only_state(std::hint::black_box(*op))).count();
+        let bits = t.elapsed();
+        assert_eq!(a, b);
+        let mut cache = RootCache::default();
+        cache.forget();
+        let t = std::time::Instant::now();
+        let repeats = stream.iter().filter(|(op, w)| cache.step(*op, w) == Some(true)).count();
+        let step = t.elapsed();
+        let n = stream.len() as f64;
+        println!(
+            "only_state: {:.1} ns a call as a list, {:.1} ns by bits; RootCache::step {:.1} ns a call ({repeats} of {} repeats)",
+            list.as_nanos() as f64 / n,
+            bits.as_nanos() as f64 / n,
+            step.as_nanos() as f64 / n,
+            stream.len()
+        );
+    }
+
+    #[test]
+    fn a_state_set_again_over_states_and_draws_is_left_out_and_nothing_else_is() {
+        let mut cache = StateCache::default();
+        let (topology, viewports, draw) = (Plain::TOPOLOGY as u64, VIEWPORTS, Plain::DRAW as u64);
+        assert!(!cache.repeats(topology, &[4]), "the first is made");
+        assert!(cache.repeats(topology, &[4]), "the same again is not");
+        assert!(!cache.repeats(topology, &[1]), "another value is made");
+        assert!(!cache.repeats(viewports, &[1, 2, 3]));
+        assert!(!cache.repeats(draw, &[3, 1, 0, 0]), "a draw is never left out");
+        assert!(cache.repeats(topology, &[1]), "over a draw the state stands");
+        assert!(cache.repeats(viewports, &[1, 2, 3]));
+        assert!(!cache.repeats(viewports, &[1, 2, 4]), "one word of a viewport differs");
+        assert!(!cache.repeats(viewports, &[1, 2]), "so does a count");
+        for forgetting in [Plain::EXECUTE_INDIRECT as u64, Plain::COPY_RESOURCE as u64, TARGETS, RESET, CLOSE, Plain::WAIT_VALUE as u64, Plain::DISPATCH_MESH as u64] {
+            let mut cache = StateCache::default();
+            assert!(!cache.repeats(topology, &[4]));
+            assert!(!cache.repeats(forgetting, &[0]));
+            assert!(!cache.repeats(topology, &[4]), "{forgetting}: forgotten, made again");
+            assert!(cache.repeats(topology, &[4]));
+        }
+        // the other states are not told apart by their number alone
+        let mut cache = StateCache::default();
+        assert!(!cache.repeats(Plain::STENCIL_REF as u64, &[4]));
+        assert!(!cache.repeats(topology, &[4]));
     }
 }

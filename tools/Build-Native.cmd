@@ -1,6 +1,6 @@
 @echo off
 rem Builds the ONE emulator program: the lean play build tuned for Skylake/Coffee Lake (AVX2) -> bin\freak-play.exe.
-rem Close the game first. (Needs the "play" feature; F3 panel included, no F1 menu.)
+rem Close the game first. (Needs the "play" feature; F3 panel and the F1 in-game menu included.)
 setlocal
 cd /d "%~dp0.."
 tasklist /fi "imagename eq freak-play.exe" 2>nul | find /i "freak-play.exe" >nul && (echo The emulator is running. Close it first. & exit /b 1)
