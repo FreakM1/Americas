@@ -14,6 +14,7 @@
 mod host;
 mod image_watch;
 mod loop8h;
+pub mod loop9h;
 #[cfg(all(windows, feature = "diagnostics"))]
 pub use victory_gpu::frame_phase;
 #[cfg(windows)]

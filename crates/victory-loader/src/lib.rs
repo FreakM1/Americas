@@ -25,6 +25,7 @@
 mod console_insn;
 #[cfg(windows)]
 mod loop8h;
+pub mod loop9h;
 mod crash;
 #[cfg(windows)]
 mod hooks;

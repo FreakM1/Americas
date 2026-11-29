@@ -442,12 +442,18 @@ fn title_priority(asked: i32) -> i32 {
 
 /// [`title_priority`].
 pub extern "system" fn SetThreadPriority(thread: *mut c_void, priority: i32) -> i32 {
+    let asked = priority;
     static AS_SET: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     let as_set = *AS_SET.get_or_init(|| std::env::var_os("VICTORY_TITLE_PRIORITIES").is_some_and(|v| v == "0"));
     let priority = if as_set { priority } else { title_priority(priority) };
     // SAFETY: the title passes a thread handle.
+    crate::loop9h::note_priority(thread, asked, priority);
     unsafe { windows_sys::Win32::System::Threading::SetThreadPriority(thread, priority) }
 }
+
+use crate::loop9h::{
+    SetProcessAffinityMask, SetThreadAffinityMask, SetThreadIdealProcessor, SetThreadIdealProcessorEx, SetThreadPriorityBoost,
+};
 
 pub(crate) fn module() -> HleModule {
     HleModule {
@@ -484,6 +490,11 @@ pub(crate) fn module() -> HleModule {
             hle_export!(TerminateProcess),
             hle_export!(SetUnhandledExceptionFilter),
             hle_export!(SetThreadPriority),
+            hle_export!(SetThreadAffinityMask),
+            hle_export!(SetThreadIdealProcessor),
+            hle_export!(SetThreadIdealProcessorEx),
+            hle_export!(SetProcessAffinityMask),
+            hle_export!(SetThreadPriorityBoost),
         ],
     }
 }
