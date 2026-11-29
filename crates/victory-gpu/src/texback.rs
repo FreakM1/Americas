@@ -218,6 +218,10 @@ pub(crate) static ASYNC_STATS: [AtomicU64; 4] = [const { AtomicU64::new(0) }; 4]
 /// Once the list has run, tile its texels back into the same title allocation: now, or
 /// ([`asynchronous`]) by the thread that writes them.
 pub(crate) fn land(back: &Back) {
+    // `VICTORY_TEXBACK_MIN_MS` (loop 8c): not again so soon after the last one of this allocation.
+    if !crate::loop8c::back_due(back.range().0) {
+        return;
+    }
     if !asynchronous() {
         land_now(back);
         return;

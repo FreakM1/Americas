@@ -1501,11 +1501,9 @@ impl Guards {
         // Opened again within that time after its last rest: it rests that
         // long now ([`hot`]).
         let now = std::time::Instant::now();
-        let hot = hot()
-            .filter(|&keep| {
-                self.opened.get(&block).is_some_and(|&(before, rested)| now.saturating_duration_since(before) < rested.max(rest()) + keep)
-            })
-            .unwrap_or_default();
+        // (`VICTORY_GUARD_BACKOFF`, loop 8c: the rest grows at each reopening.)
+        let prior = self.opened.get(&block).map(|&(before, rested)| (now.saturating_duration_since(before), rested));
+        let hot = crate::loop8c::next_hot(hot(), crate::loop8c::guard_backoff(), prior, rest());
         self.opened.insert(block, (now, hot));
     }
 }
@@ -2843,7 +2841,7 @@ fn title_memory_changed(at: usize, len: usize) -> std::sync::MutexGuard<'static,
         g.foreign.remove(&block);
     }
     // What the title wrote again and again there is other memory now ([`hot`]).
-    if hot().is_some() {
+    if hot().is_some() || crate::loop8c::guard_backoff().is_some() {
         forget_hot(&mut g.opened, &range);
     }
     let aliased: Vec<usize> = g.aliased.range(range).collect();
