@@ -1,0 +1,102 @@
+{
+ "version": 1,
+ "note": "Options of loop 9b (docs/notes-loop9b.md): where the per-call cost of the translated draw path goes once the descriptor slot lock is out of the way. Same schema as options-loop6.json. Defaults off. The launcher must load this file. bind_split and sig_cache need the rebuilt freak-play.exe (loop 9b code); retired_shards is older code, listed here for the first time. None changes the shader cache.",
+ "options": [
+  {
+   "id": "bind_split",
+   "tab": "performance",
+   "group": "cpu",
+   "suggested_group": "cpu",
+   "hardware": "any",
+   "label": "Log where the draw path spends its time (tables, slots)",
+   "help": "What it does: times, per frame, the parts of the translated draw path that the loop 6 profile lumps together: reading a table's records (its key), tables the list made before, the ask for table slots, the making of a fresh table's entries, and the asks for root view slots; one line 'BIND SPLIT' on target victory_gpu::loop2 with calls, ms and microseconds per call. Gain: none by itself; it says what the 241 to 412 us of bind per draw is made of once the slot lock is gone (use it with VICTORY_SLOT_ARENA and VICTORY_SLOT_SCAN, and with the draw path profile). Risk: none (a clock read at each part). Needs the rebuilt freak-play.exe (loop 9b code). Not measured.",
+   "kind": "toggle",
+   "name": "VICTORY_BIND_SPLIT",
+   "default": "",
+   "values": [
+    {
+     "value": "",
+     "label": "Off (default)"
+    },
+    {
+     "value": "1",
+     "label": "On"
+    }
+   ],
+   "presets": {
+    "low": "",
+    "medium": "",
+    "high": ""
+   },
+   "effect": "fps",
+   "risk": "safe",
+   "level": "advanced",
+   "requires": "",
+   "shader_cache": false
+  },
+  {
+   "id": "sig_cache",
+   "tab": "performance",
+   "group": "cpu",
+   "suggested_group": "cpu",
+   "hardware": "any",
+   "label": "Indirect draws keep their command signature per thread",
+   "help": "What it does: execute_indirect and the indirect dispatches take the command signature of their kind and stride from a small list of the thread instead of a lock that the four translating threads share (and a search of a list). The signature is the same object, made once. Gain: one lock less per indirect call (4,000 to 11,000 a frame in the open world); small, probably under 1 percent of the frame; the log line shows the hits. Risk: none expected (a thread keeps a reference to an object that lives all the run, as the shared list does). Needs the rebuilt freak-play.exe (loop 9b code). Not measured.",
+   "kind": "toggle",
+   "name": "VICTORY_SIG_CACHE",
+   "default": "",
+   "values": [
+    {
+     "value": "",
+     "label": "Off (default)"
+    },
+    {
+     "value": "1",
+     "label": "On"
+    }
+   ],
+   "presets": {
+    "low": "",
+    "medium": "",
+    "high": ""
+   },
+   "effect": "fps",
+   "risk": "safe",
+   "level": "advanced",
+   "requires": "",
+   "shader_cache": false
+  },
+  {
+   "id": "retired_shards",
+   "tab": "performance",
+   "group": "cpu",
+   "suggested_group": "cpu",
+   "hardware": "any",
+   "label": "Retired descriptor objects in 16 lists, one per thread",
+   "help": "What it does: the host objects that descriptor slots showed (20,000 to 100,000 a frame: every remade table slot lets go of the scratch buffer it showed) are queued to be dropped once the card is done with them. Today all threads queue in one list under one lock; this gives each translating thread its own of 16, as the author's fork did (run city1: 10,000 views a frame stood 12 ms a frame for one lock). Gain: a lock less between the 4 translating threads in tables and root views; not measured. Risk: low-medium (the sweep reads all parts; an object may be dropped a little later). Existing code, never offered in the launcher before.",
+   "kind": "toggle",
+   "name": "VICTORY_RETIRED_SHARDS",
+   "default": "",
+   "values": [
+    {
+     "value": "",
+     "label": "Off (default)"
+    },
+    {
+     "value": "1",
+     "label": "On"
+    }
+   ],
+   "presets": {
+    "low": "",
+    "medium": "",
+    "high": ""
+   },
+   "effect": "fps",
+   "risk": "experimental",
+   "level": "advanced",
+   "requires": "",
+   "shader_cache": false
+  }
+ ]
+}

@@ -2403,7 +2403,10 @@ impl State {
             Some((index, shadow)) => (*index, address.zip(shadow.clone())),
             None => {
                 let shadow = address.and_then(|a| find(a).map(|s| (a, s)));
-                let Some(index) = self.dynamic_slots(host, key.0, 1) else {
+                let ask_at = crate::loop9b::start();
+                let asked = self.dynamic_slots(host, key.0, 1);
+                crate::loop9b::stop(crate::loop9b::Part::RootAsk, ask_at);
+                let Some(index) = asked else {
                     return false;
                 };
                 if let Some((a, s)) = &shadow {
@@ -2499,7 +2502,10 @@ impl State {
             Some((index, shadow)) => (*index, address.zip(shadow.clone())),
             None => {
                 let shadow = address.and_then(|a| crate::shadow::find(a, 1).map(|s| (a, s)));
-                let Some(index) = self.dynamic_slots(host, key.0, 1) else {
+                let ask_at = crate::loop9b::start();
+                let asked = self.dynamic_slots(host, key.0, 1);
+                crate::loop9b::stop(crate::loop9b::Part::RootAsk, ask_at);
+                let Some(index) = asked else {
                     return false;
                 };
                 self.root_srv_slots
@@ -4512,6 +4518,7 @@ impl State {
                 continue;
             }
             // The table and what its entries hold (record words).
+            let key_at = crate::loop9b::start();
             let key = {
                 let mut h = RecordHash::default();
                 for k in 0..n {
@@ -4521,10 +4528,12 @@ impl State {
                 }
                 (table, n, h.0)
             };
+            crate::loop9b::stop(crate::loop9b::Part::TableKey, key_at);
             // Who reads of it, and as what, as far as [`readable`] goes by it.
             let reader = (std::ptr::from_ref(plan) as usize, plan.direct.len(), STORES.get(), TESTED_DEPTH.get().0);
             if let Some(known) = self.fresh_tables.get_mut(&key) {
                 stats[4] += 1;
+                let repeat_at = crate::loop9b::start();
                 let first = known.first;
                 // This reader had it brought up to date, and nothing in the
                 // list changed since: nothing to do again.
@@ -4538,6 +4547,7 @@ impl State {
                     }
                     stats[6] += 1;
                     made.push((slot, first * 32));
+                    crate::loop9b::stop(crate::loop9b::Part::TableRepeat, repeat_at);
                     continue;
                 }
                 let depth_before = TESTED_DEPTH.get();
@@ -4572,10 +4582,14 @@ impl State {
                     }
                 }
                 made.push((slot, first * 32));
+                crate::loop9b::stop(crate::loop9b::Part::TableRepeat, repeat_at);
                 continue;
             }
             let heap_key = std::ptr::from_ref(heap) as usize;
-            let Some(first) = self.dynamic_slots(host, heap_key, n) else {
+            let ask_at = crate::loop9b::start();
+            let asked = self.dynamic_slots(host, heap_key, n);
+            crate::loop9b::stop(crate::loop9b::Part::TableAsk, ask_at);
+            let Some(first) = asked else {
                 // No room: the draw must not run with the title's own
                 // offsets (slots never made for it); `bind` drops it.
                 made.push((slot, u32::MAX));
@@ -4603,6 +4617,7 @@ impl State {
             let recording = self.recording;
             // The whole range: a shader may index past the entries its
             // used-resource list names (descriptor arrays).
+            let entries_at = crate::loop9b::start();
             for k in 0..n {
                 let index = first + k;
                 // A view this list has made before: its descriptor copied,
@@ -4710,6 +4725,7 @@ impl State {
                     }
                 }
             }
+            crate::loop9b::stop(crate::loop9b::Part::TableEntries, entries_at);
             made.push((slot, first * 32));
         }
         if stats != [0; crate::loop6::TABLE_COUNTS] && crate::loop6::profile() {
@@ -5295,10 +5311,15 @@ mod thread_tests {
 /// `stride` bytes apart (no root arguments, so no root signature), made
 /// once.
 fn host_signature(kind: u32, stride: u32) -> Option<ID3D12CommandSignature> {
+    // (`VICTORY_SIG_CACHE`, loop 9b: this thread's copy of what the list below holds.)
+    if let Some(signature) = crate::loop9b::signature((kind, stride)) {
+        return Some(signature);
+    }
     static MADE: std::sync::Mutex<Vec<((u32, u32), ID3D12CommandSignature)>> =
         std::sync::Mutex::new(Vec::new());
     let mut made = MADE.lock().unwrap_or_else(|e| e.into_inner());
     if let Some((_, s)) = made.iter().find(|(k, _)| *k == (kind, stride)) {
+        crate::loop9b::remember_signature((kind, stride), s);
         return Some(s.clone());
     }
     let argument = D3D12_INDIRECT_ARGUMENT_DESC {
@@ -5326,6 +5347,7 @@ fn host_signature(kind: u32, stride: u32) -> Option<ID3D12CommandSignature> {
     }
     let signature = signature?;
     made.push(((kind, stride), signature.clone()));
+    crate::loop9b::remember_signature((kind, stride), &signature);
     Some(signature)
 }
 
