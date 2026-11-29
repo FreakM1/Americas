@@ -492,22 +492,26 @@ impl Xma {
         wake_decoder();
     }
 
-    /// Fills every enabled context's output as far as it has room.
-    fn pump(&self) {
+    /// Fills every enabled context's output as far as it has room; how many contexts are
+    /// enabled, and how many of them the title is still reading from with room to fill
+    /// (their "output has room" bit is set).
+    fn pump(&self) -> (u32, u32) {
         let start = Instant::now();
-        let mut active = 0;
+        let (mut active, mut hungry) = (0, 0);
         for index in 0..self.voices.len() as u32 {
             if let (Some(context), Some(voice)) =
                 (self.context(index), &mut *lock(&self.voices[index as usize]))
             {
                 pump(context, voice);
                 active += 1;
+                hungry += u32::from(context.field(1, 31, 1) == 1);
             }
         }
         let took = start.elapsed();
         if took.as_millis() >= 4 {
             tracing::debug!(active, ms = took.as_millis(), "slow XMA decoding pass");
         }
+        (active, hungry)
     }
 }
 
@@ -682,6 +686,30 @@ fn dump_input(index: u32, context: Context) {
     let _ = std::fs::write(dir.join(format!("{n:02}-{index}.xma")), input.unwrap_or_default());
 }
 
+/// `VICTORY_XMA_IDLE` (0, the default: wake every 2 ms for ever, as before): 1: with no voice
+/// enabled the decoder sleeps until a command wakes it (500 wake-ups a second fewer for a
+/// title that has no XMA playing); 2: also, with voices enabled but none with room to
+/// fill, it wakes every 8 ms. A voice the title refills without a command is looked at at
+/// most 8 ms late then. Not measured: the saving is small (loop 6 estimated 0.2 percent of
+/// a core).
+fn xma_idle() -> u8 {
+    static LEVEL: OnceLock<u8> = OnceLock::new();
+    *LEVEL.get_or_init(|| std::env::var("VICTORY_XMA_IDLE").ok().and_then(|v| v.trim().parse().ok()).unwrap_or(0))
+}
+
+/// How long the decoder sleeps after a pass that found `active` voices enabled, `hungry` of them
+/// with room; `None`: until woken.
+fn idle_wait(level: u8, active: u32, hungry: u32) -> Option<std::time::Duration> {
+    let ms = match level {
+        0 => 2,
+        _ if active == 0 => return None,
+        1 => 2,
+        _ if hungry == 0 => 8,
+        _ => 2,
+    };
+    Some(std::time::Duration::from_millis(ms))
+}
+
 /// Starts the decoding thread on the first enabled voice, and has it fill
 /// rings now: a voice just enabled or read from.
 fn wake_decoder() {
@@ -692,9 +720,13 @@ fn wake_decoder() {
                 .name("victory XMA decoder".into())
                 .spawn(|| {
                     loop {
-                        xma().pump();
+                        let (active, hungry) = xma().pump();
                         // A 256-byte output block lasts 2.7 ms at 48 kHz mono.
-                        std::thread::park_timeout(std::time::Duration::from_millis(2));
+                        match idle_wait(xma_idle(), active, hungry) {
+                            Some(wait) => std::thread::park_timeout(wait),
+                            // Nothing enabled: `enable` and `advance_read` wake it.
+                            None => std::thread::park(),
+                        }
                     }
                 })
                 .map_or_else(|_| std::thread::current(), |h| h.thread().clone())
@@ -951,6 +983,20 @@ pub(crate) fn module() -> HleModule {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_decoder_idles_only_as_the_level_allows() {
+        use super::idle_wait;
+        let ms = |n| Some(std::time::Duration::from_millis(n));
+        for (active, hungry) in [(0, 0), (3, 0), (3, 2)] {
+            assert_eq!(idle_wait(0, active, hungry), ms(2), "off: always 2 ms");
+        }
+        assert_eq!(idle_wait(1, 0, 0), None);
+        assert_eq!(idle_wait(1, 3, 0), ms(2));
+        assert_eq!(idle_wait(2, 0, 0), None);
+        assert_eq!(idle_wait(2, 3, 0), ms(8));
+        assert_eq!(idle_wait(2, 3, 1), ms(2));
+    }
+
     use super::*;
 
     #[test]

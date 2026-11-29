@@ -1,0 +1,222 @@
+{
+ "version": 1,
+ "note": "Options of loop 7f (docs/notes-loop7f.md): the title's idle waits (MWAITX/MONITORX emulation), XMA decoder wake-ups, DStorage workers. Same schema as options-loop6.json. All default off. The launcher must load this file (Freak-Launcher.ps1 lists options files by name; it does not list this one yet). New code needs the rebuilt freak-play.exe (loop 7f); VICTORY_WAIT_BACKOFF and VICTORY_DSTORAGE_WORKERS already exist in the current exe.",
+ "options": [
+  {
+   "id": "mwaitx_sleep",
+   "tab": "performance",
+   "group": "cpu",
+   "suggested_group": "cpu",
+   "hardware": "any",
+   "label": "Title idle waits sleep instead of spinning (mwaitx)",
+   "help": "What it does: the title was written for AMD cores and waits for work with MONITORX/MWAITX, which this Intel CPU lacks. By default we patch the instruction into a bare pause, so every waiting title thread spins at full speed and takes a core from the threads that have work (6 cores, 11-13 busy threads). With 1 the wait stays emulated: after 50 us of spinning the thread sleeps in WaitOnAddress on the monitored 8 bytes until they change, a wake comes or 1 ms passes. Gain: CPU spent by waiting title threads goes to threads with work; not measured. Risk: medium. A writer that wakes nobody (a job queue) is seen up to 1 ms late; each emulated pass is an exception (a few microseconds) during the first 50 us. Use when: the F3 shows 98-100 percent CPU and many title threads. Read the new log line \"console CPU instructions emulated\" (mwaitx per second, slept ms/s, \"not slept\" reasons) to see if it did anything. Not measured.",
+   "kind": "toggle",
+   "name": "VICTORY_MWAITX_SLEEP",
+   "default": "",
+   "values": [
+    {
+     "value": "",
+     "label": "Off (default)"
+    },
+    {
+     "value": "1",
+     "label": "On"
+    }
+   ],
+   "presets": {
+    "low": "",
+    "medium": "",
+    "high": ""
+   },
+   "effect": "cpu",
+   "risk": "needs-test",
+   "level": "advanced",
+   "requires": "",
+   "shader_cache": false
+  },
+  {
+   "id": "mwaitx_patient",
+   "tab": "performance",
+   "group": "cpu",
+   "suggested_group": "cpu",
+   "hardware": "any",
+   "label": "Sleeping idle waits: longer sleeps when nothing happens",
+   "help": "What it does: on top of the previous option. A wait that slept goes on as the same wait (without it every wake spins another 50 us), sleeps double from 1 ms up to the cap while the watched 8 bytes do not move, and a monitored address that is not 8-aligned sleeps on the aligned 8 bytes around it (otherwise such waits keep spinning; the log line says \"address not 8-aligned\" if that happens). Gain: fewer wake-ups and less spin for idle title threads; not measured. Risk: medium-high. A writer that wakes nobody is seen up to the cap late (4 ms by default), which can add latency to a job queue the title polls with MWAITX. Use when: the previous option helped and the log still shows spinning or unaligned waits. Needs VICTORY_MWAITX_SLEEP=1. Not measured.",
+   "kind": "toggle",
+   "name": "VICTORY_MWAITX_PATIENT",
+   "default": "",
+   "values": [
+    {
+     "value": "",
+     "label": "Off (default)"
+    },
+    {
+     "value": "1",
+     "label": "On"
+    }
+   ],
+   "presets": {
+    "low": "",
+    "medium": "",
+    "high": ""
+   },
+   "effect": "cpu",
+   "risk": "needs-test",
+   "level": "advanced",
+   "requires": "VICTORY_MWAITX_SLEEP=1",
+   "shader_cache": false
+  },
+  {
+   "id": "mwaitx_max_ms",
+   "tab": "performance",
+   "group": "cpu",
+   "suggested_group": "cpu",
+   "hardware": "any",
+   "label": "Longest sleep of a patient idle wait",
+   "help": "What it does: cap, in milliseconds, of the doubling sleeps of the patient wait (default 4 when the patient option is on). Larger means less CPU and more worst-case wake-up delay for a writer that wakes nobody. Gain: not measured. Risk: medium (latency of job queues). Use when: testing the previous option; try 2 before 8. Needs VICTORY_MWAITX_PATIENT=1.",
+   "kind": "choice",
+   "name": "VICTORY_MWAITX_MAX_MS",
+   "default": "",
+   "values": [
+    {
+     "value": "",
+     "label": "Off (default)"
+    },
+    {
+     "value": "2",
+     "label": "2 ms"
+    },
+    {
+     "value": "4",
+     "label": "4 ms"
+    },
+    {
+     "value": "8",
+     "label": "8 ms"
+    }
+   ],
+   "presets": {
+    "low": "",
+    "medium": "",
+    "high": ""
+   },
+   "effect": "cpu",
+   "risk": "needs-test",
+   "level": "advanced",
+   "requires": "VICTORY_MWAITX_PATIENT=1",
+   "shader_cache": false
+  },
+  {
+   "id": "wait_backoff",
+   "tab": "performance",
+   "group": "cpu",
+   "suggested_group": "cpu",
+   "hardware": "any",
+   "label": "Title idle waits give the core up (yield) instead of spinning",
+   "help": "What it does: the title's MWAITX waits stay emulated and a thread that keeps waiting gives its core to a ready thread (SwitchToThread). 1: pause then yield. 2: after about 2 ms also sleeps 100 us at a time. This option is older (loop 2); the new log line \"console CPU instructions emulated\" shows how many waits per second it sees, which measures the spin. Gain: not measured. Risk: medium for 2 (a wake-up is up to 100 us late; the timer may be coarse). Use when: the sleeping option above did not apply (waits that are not on 8-aligned words). Do not combine with VICTORY_MWAITX_SLEEP (the sleep goes first). Not measured.",
+   "kind": "choice",
+   "name": "VICTORY_WAIT_BACKOFF",
+   "default": "",
+   "values": [
+    {
+     "value": "",
+     "label": "Off (default)"
+    },
+    {
+     "value": "1",
+     "label": "1: pause then yield"
+    },
+    {
+     "value": "2",
+     "label": "2: also sleeps 100 us after 2 ms"
+    }
+   ],
+   "presets": {
+    "low": "",
+    "medium": "",
+    "high": ""
+   },
+   "effect": "cpu",
+   "risk": "needs-test",
+   "level": "advanced",
+   "requires": "",
+   "shader_cache": false
+  },
+  {
+   "id": "xma_idle",
+   "tab": "performance",
+   "group": "cpu",
+   "suggested_group": "cpu",
+   "hardware": "any",
+   "label": "XMA audio decoder: stop waking every 2 ms when idle",
+   "help": "What it does: the XMA decoder thread wakes 500 times a second even with nothing to decode. 1: with no voice enabled it sleeps until the title sends a command. 2: also wakes only every 8 ms while voices are enabled but none has room to fill. Gain: small, loop 6 estimated 0.2 percent of one core; not measured. Risk: 1 low; 2 low-medium (a voice that the title refills without a command may start up to 8 ms late: a click at worst). Use when: testing; try 1. Not measured.",
+   "kind": "choice",
+   "name": "VICTORY_XMA_IDLE",
+   "default": "",
+   "values": [
+    {
+     "value": "",
+     "label": "Off (default)"
+    },
+    {
+     "value": "1",
+     "label": "1: sleep when no voice is enabled"
+    },
+    {
+     "value": "2",
+     "label": "2: also 8 ms when no voice needs filling"
+    }
+   ],
+   "presets": {
+    "low": "",
+    "medium": "",
+    "high": ""
+   },
+   "effect": "cpu",
+   "risk": "safe",
+   "level": "advanced",
+   "requires": "",
+   "shader_cache": false
+  },
+  {
+   "id": "dstorage_workers",
+   "tab": "performance",
+   "group": "cpu",
+   "suggested_group": "cpu",
+   "hardware": "any",
+   "label": "Fewer DirectStorage workers",
+   "help": "What it does: number of streaming/unpacking worker threads (default: one per processor, 6 here). Fewer leave cores to the title and the translators while streaming runs. The variable already existed (loop 2); it is listed here for the CPU rounds. Gain: not measured. Risk: medium (slower streaming and more pop-in while loading with 2). Use when: CPU is at 100 percent while the scene streams; try 4, then 3. Not measured.",
+   "kind": "choice",
+   "name": "VICTORY_DSTORAGE_WORKERS",
+   "default": "",
+   "values": [
+    {
+     "value": "",
+     "label": "Off (default)"
+    },
+    {
+     "value": "2",
+     "label": "2 workers"
+    },
+    {
+     "value": "3",
+     "label": "3 workers"
+    },
+    {
+     "value": "4",
+     "label": "4 workers"
+    }
+   ],
+   "presets": {
+    "low": "",
+    "medium": "",
+    "high": ""
+   },
+   "effect": "cpu",
+   "risk": "needs-test",
+   "level": "advanced",
+   "requires": "",
+   "shader_cache": false
+  }
+ ]
+}
