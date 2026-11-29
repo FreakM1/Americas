@@ -72,6 +72,7 @@ mod loop9a;
 mod loop9b;
 mod loop9c;
 mod loop9d;
+mod loop9e;
 #[cfg(windows)]
 mod loop8b;
 #[cfg(windows)]

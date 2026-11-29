@@ -490,6 +490,9 @@ pub(crate) struct State {
     root_srv_slots: std::collections::HashMap<(usize, u64), RootSlot, std::hash::BuildHasherDefault<crate::host::AddressHash>>,
     /// Root UAVs bound as one-view tables in this list, likewise.
     root_uav_slots: std::collections::HashMap<(usize, u64), RootSlot, std::hash::BuildHasherDefault<crate::host::AddressHash>>,
+    /// The shared root SRV slots this list holds a reference to (`VICTORY_ROOT_SHARE`, loop 9e);
+    /// not in `dynamic`: they go back to their heap when the last list holding them has run.
+    shared_roots: Vec<crate::loop9e::Key>,
     /// The list ran and its dynamic slots were given back.
     tables_gone: bool,
     /// This recording, for [`crate::descriptor::host::HostHeap::make_listed`]
@@ -626,10 +629,87 @@ impl Drop for State {
         for &(heap, first, n) in &self.dynamic {
             crate::descriptor::release_dynamic(heap, first, n);
         }
+        self.release_shared_roots();
     }
 }
 
 impl State {
+    /// Lets go of the shared root SRV slots the list holds; the ones no list holds any more go
+    /// back to their heaps (`VICTORY_ROOT_SHARE`, loop 9e).
+    fn release_shared_roots(&mut self) {
+        if self.shared_roots.is_empty() {
+            return;
+        }
+        for (heap, slot) in crate::loop9e::SHARED.release(&self.shared_roots) {
+            crate::descriptor::release_dynamic(heap, slot, 1);
+            crate::loop9e::count(crate::loop9e::C::Freed);
+        }
+        self.shared_roots.clear();
+    }
+
+    /// The slot that shows the raw view `root_srv_table` would make for `shadow` (the title
+    /// address and its host copy; `None`: a view that reads zeros), found among the slots other
+    /// lists made or made now and shared (`VICTORY_ROOT_SHARE`, loop 9e). The view is a function
+    /// of (buffer, offset, length) alone, so the slot shows what a private one would. `None`:
+    /// no slot could be had, the caller makes its own.
+    fn shared_root_slot(
+        &mut self,
+        host: &crate::descriptor::host::HostHeap,
+        heap: usize,
+        shadow: &Option<(u64, std::sync::Arc<crate::shadow::Shadow>)>,
+        biased: bool,
+    ) -> Option<u32> {
+        use crate::loop9e::{C, Key, Published, SHARED, count};
+        use windows::core::Interface;
+        // What `root_srv_table` makes: (buffer, offset, length), or a view of zeros.
+        let view = shadow.as_ref().and_then(|(a, s)| {
+            // SAFETY: a live buffer.
+            let base = unsafe { s.buffer.GetGPUVirtualAddress() };
+            let offset = s.gpu(*a) - base;
+            if biased {
+                let bias = offset & 15;
+                Some((&s.buffer, offset - bias, s.left(*a) + bias))
+            } else if offset.is_multiple_of(16) {
+                Some((&s.buffer, offset, s.left(*a)))
+            } else {
+                None
+            }
+        });
+        let key = match view {
+            Some((buffer, offset, len)) => Key { heap, buffer: buffer.as_raw() as usize, offset, len },
+            None => Key::null(heap),
+        };
+        if let Some(slot) = SHARED.acquire(&key) {
+            count(C::Hit);
+            self.shared_roots.push(key);
+            return Some(slot);
+        }
+        let Some(mine) = host.dynamic(1).or_else(|| {
+            crate::host::settle_for_fence();
+            host.dynamic(1)
+        }) else {
+            count(C::Refused);
+            return None;
+        };
+        match view {
+            Some((buffer, offset, len)) => host.raw_at(mine, buffer, offset, len),
+            None => host.null_raw_at(mine),
+        }
+        match SHARED.publish(key, mine) {
+            Published::Mine => {
+                count(C::Made);
+                self.shared_roots.push(key);
+                Some(mine)
+            }
+            Published::Other(other) => {
+                count(C::Raced);
+                host.release(mine, 1);
+                self.shared_roots.push(key);
+                Some(other)
+            }
+        }
+    }
+
     /// `n` consecutive dynamic slots of the host heap `host` (of the title heap at `heap`), held
     /// by this list until its slots are given back. With `VICTORY_SLOT_ARENA` they are cut from a
     /// block of the list's own, which is asked of the heap once for many tables (loop 9a: every
@@ -673,6 +753,7 @@ impl State {
             crate::descriptor::release_dynamic(heap, first, n);
         }
         self.arena.finish();
+        self.release_shared_roots();
         self.fresh_tables.clear();
         self.recording = 0;
         self.root_srv_slots.clear();
@@ -2235,7 +2316,10 @@ impl State {
                         }
                         continue;
                     }
-                    let Some(mut gpu) = root_view(list, address, srv) else {
+                    let view_at = crate::loop9e::start(crate::loop9e::Part::RootView);
+                    let viewed = root_view(list, address, srv);
+                    crate::loop9e::stop(crate::loop9e::Part::RootView, view_at);
+                    let Some(mut gpu) = viewed else {
                         continue;
                     };
                     if biased {
@@ -2501,15 +2585,26 @@ impl State {
         let (index, shadow) = match self.root_srv_slots.get(&key) {
             Some((index, shadow)) => (*index, address.zip(shadow.clone())),
             None => {
+                let make_at = crate::loop9e::start(crate::loop9e::Part::RootMake);
                 let shadow = address.and_then(|a| crate::shadow::find(a, 1).map(|s| (a, s)));
+                // (`VICTORY_ROOT_SHARE`, loop 9e: a slot another list made for the same view.)
+                let shared = if crate::loop9e::share_on() {
+                    self.shared_root_slot(host, key.0, &shadow, biased)
+                } else {
+                    None
+                };
                 let ask_at = crate::loop9b::start();
-                let asked = self.dynamic_slots(host, key.0, 1);
+                let asked = match shared {
+                    Some(index) => Some(index),
+                    None => self.dynamic_slots(host, key.0, 1),
+                };
                 crate::loop9b::stop(crate::loop9b::Part::RootAsk, ask_at);
                 let Some(index) = asked else {
                     return false;
                 };
                 self.root_srv_slots
                     .insert(key, (index, shadow.as_ref().map(|(_, s)| s.clone())));
+                if shared.is_none() {
                 match &shadow {
                     Some((a, s)) => {
                         // SAFETY: a live buffer.
@@ -2534,15 +2629,20 @@ impl State {
                     }
                     None => host.null_raw_at(index),
                 }
+                }
+                crate::loop9e::stop(crate::loop9e::Part::RootMake, make_at);
                 (index, shadow)
             }
         };
         // As for root descriptors (`root_view`): all that is left of the
         // buffer is brought up to date. The first 1 MiB only left what lay
         // past it stale (most mesh vertex streams reach further).
+        let refresh_at = crate::loop9e::start(crate::loop9e::Part::RootRefresh);
         if let Some((a, s)) = &shadow {
             s.refresh(list, *a, s.left(*a));
         }
+        crate::loop9e::stop(crate::loop9e::Part::RootRefresh, refresh_at);
+        let set_at = crate::loop9e::start(crate::loop9e::Part::RootSet);
         let handle = host.gpu_handle(index);
         // SAFETY: an open list; the slot is in the bound view heap.
         if !self.arg_same(compute, param, ARG_TABLE, handle.ptr) {
@@ -2554,6 +2654,7 @@ impl State {
                 }
             }
         }
+        crate::loop9e::stop(crate::loop9e::Part::RootSet, set_at);
         true
     }
 
@@ -5039,6 +5140,7 @@ impl State {
         arguments: u64,
         count: Option<u64>,
     ) -> bool {
+        let front_at = crate::loop9e::start(crate::loop9e::Part::IndFront);
         // Skip before the argument clamp can mutate the indirect buffer.
         #[cfg(feature = "diagnostics")]
         if crate::pipeline::is_skipped(self.pipeline as This) {
@@ -5119,6 +5221,8 @@ impl State {
             why("mesh draws are switched off (VICTORY_MESH_TEST=skip)");
             return false;
         }
+        crate::loop9e::stop(crate::loop9e::Part::IndFront, front_at);
+        let clamp_at = crate::loop9e::start(crate::loop9e::Part::IndClamp);
         // One record without a count: clamped in a batch (`batches`).
         let batch = if batches() > 0 && max == 1 && count.is_none() {
             args.refresh(list, arguments, len);
@@ -5152,6 +5256,13 @@ impl State {
             .filter(|w| same(w) && offset >= w.base)
             .filter(|w| (offset - w.base) % u64::from(w.step) == 0 && (offset - w.base) / u64::from(w.step) < u64::from(w.records))
             .map(|w| (w.scratch.clone(), offset - w.base));
+        crate::loop9e::count(if batch.is_some() {
+            crate::loop9e::C::Batched
+        } else if hit.is_some() {
+            crate::loop9e::C::Windowed
+        } else {
+            crate::loop9e::C::Clamped
+        });
         let (bounded, at) = match batch.or(hit) {
             Some(hit) => hit,
             None => {
@@ -5210,12 +5321,15 @@ impl State {
                 (bounded, 0)
             }
         };
+        crate::loop9e::stop(crate::loop9e::Part::IndClamp, clamp_at);
+        let prepare_at = crate::loop9e::start(crate::loop9e::Part::IndPrepare);
         let ran = match kind {
             DRAW | INDEXED => self.prepare(list, kind == INDEXED),
             MESH => self.prepare_for(list, false, true),
             DISPATCH => self.bind(list, p, true),
             _ => false,
         };
+        crate::loop9e::stop(crate::loop9e::Part::IndPrepare, prepare_at);
         if !ran {
             why("prepare failed");
             return false;
@@ -5229,6 +5343,7 @@ impl State {
         if kind == MESH {
             self.mesh_scissor(list, true);
         }
+        let exec_at = crate::loop9e::start(crate::loop9e::Part::IndExec);
         // SAFETY: an open list with everything set; the scratch buffer and
         // host copies are kept alive by the list, and the signature is cached.
         unsafe {
@@ -5241,6 +5356,7 @@ impl State {
                 counter.as_ref().map_or(0, |(s, at)| s.offset(*at)),
             )
         };
+        crate::loop9e::stop(crate::loop9e::Part::IndExec, exec_at);
         if kind == MESH {
             self.mesh_scissor(list, false);
         }
